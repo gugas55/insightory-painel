@@ -1,0 +1,177 @@
+// Entrada, navegação e as ações que alteram dados.
+import * as L from "./logic.js";
+import { criarStore, DEMO } from "./store.js";
+import { h, aviso, confirmar, botao } from "./ui.js";
+import * as V from "./views.js";
+
+const ECRAS = { inicio: "Início", clientes: "Clientes", propostas: "Propostas", pagamentos: "Pagamentos", metas: "Metas", definicoes: "Definições" };
+const raiz = document.getElementById("app");
+const store = criarStore();
+const estado = {};
+let dados = null;
+let quem = null;
+
+const contexto = () => ({ d: dados, hoje: L.hojeISO(), acoes, estado });
+
+async function recarregar() {
+  dados = await store.carregar();
+  const novas = dados.propostas.flatMap((p) => L.parcelasEmFalta(p, dados.pagamentos));
+  if (novas.length) {
+    await store.inserirParcelas(novas);
+    dados = await store.carregar();
+  }
+  desenhar();
+}
+
+/** Corre uma alteração e volta a ler tudo; os erros aparecem a quem chamou. */
+async function alterar(fazer, texto = "Guardado") {
+  await fazer();
+  await recarregar();
+  aviso(texto);
+}
+
+const comAviso = async (promessa) => {
+  try {
+    await promessa;
+  } catch (erro) {
+    aviso(erro.message, true);
+    desenhar();
+  }
+};
+
+const porReceberDe = (propostaId) => dados.pagamentos.filter((p) => p.proposta_id === propostaId && !p.recebido_em);
+
+/** Ajusta os pagamentos a uma proposta que acabou de ser guardada. */
+async function acertarPagamentos(antes, depois) {
+  const mudou = !antes || ["estado", "projeto_id", "titulo", "valor_unico", "prestacoes", "valor_mensal", "meses", "iva", "inicio_em", "fim_mensalidade"]
+    .some((k) => String(antes[k] ?? "") !== String(depois[k] ?? ""));
+  if (!mudou) return;
+  const aceite = depois.estado === "aceite";
+  if (!aceite && antes?.estado !== "aceite") return;
+  if (antes) for (const p of porReceberDe(antes.id)) await store.apagar("pagamentos", p.id);
+  // o que já foi recebido fica como está: as mensalidades repetidas são ignoradas na inserção
+  const recebidos = dados.pagamentos.filter((p) => p.proposta_id === depois.id && p.recebido_em);
+  if (aceite) await store.inserirParcelas(L.planoPagamentos(depois, L.hojeISO(), recebidos));
+}
+
+async function guardarProposta(valores, antes) {
+  const hoje = L.hojeISO();
+  const linha = { ...antes, ...valores };
+  if (linha.estado === "aceite") {
+    linha.decidida_em ||= hoje;
+    linha.inicio_em ||= linha.decidida_em;
+  }
+  if (linha.estado === "recusada") linha.decidida_em ||= hoje;
+  if (linha.estado === "enviada") linha.enviada_em ||= hoje;
+  const { id, criado_em, ...campos } = linha;
+  await alterar(async () => {
+    const guardada = antes ? (await store.atualizar("propostas", antes.id, campos), { ...campos, id: antes.id }) : await store.inserir("propostas", campos);
+    await acertarPagamentos(antes, guardada);
+    const projeto = dados.projetos.find((p) => p.id === guardada.projeto_id);
+    const cliente = dados.clientes.find((c) => c.id === projeto?.cliente_id);
+    if (guardada.estado === "aceite" && cliente?.estado === "potencial") await store.atualizar("clientes", cliente.id, { estado: "ativo" });
+  }, linha.estado === "aceite" && antes?.estado !== "aceite" ? "Proposta aceite: pagamentos criados" : "Guardado");
+}
+
+const acoes = {
+  desenhar: () => desenhar(),
+  avisar: (texto) => aviso(texto),
+  guardar: (tabela, valores, id) => alterar(() => (id ? store.atualizar(tabela, id, valores) : store.inserir(tabela, valores))),
+  async novoCliente(valores, contacto) {
+    let novo;
+    await alterar(async () => {
+      novo = await store.inserir("clientes", valores);
+      if (contacto) await store.inserir("contactos", { ...contacto, cliente_id: novo.id });
+    }, "Cliente criado");
+    location.hash = `#/clientes/${novo.id}`;
+  },
+  async apagar(tabela, id, pergunta, depois) {
+    if (!(await confirmar(pergunta))) return false;
+    await comAviso(alterar(async () => {
+      if (depois) location.hash = depois;
+      await store.apagar(tabela, id);
+    }, "Apagado"));
+    return true;
+  },
+  guardarProposta,
+  async apagarProposta(proposta) {
+    if (!(await confirmar(`Apagar a proposta "${proposta.titulo}"? Os pagamentos por receber também são apagados; os recebidos ficam.`))) return false;
+    await comAviso(alterar(async () => {
+      for (const p of porReceberDe(proposta.id)) await store.apagar("pagamentos", p.id);
+      await store.apagar("propostas", proposta.id);
+    }, "Apagado"));
+    return true;
+  },
+  async mudarEstado(proposta, novo) {
+    if (proposta.estado === "aceite" && porReceberDe(proposta.id).length &&
+        !(await confirmar("Ao tirar de \"Aceite\", os pagamentos por receber desta proposta são apagados.", "Continuar"))) return desenhar();
+    await comAviso(guardarProposta({ estado: novo }, proposta));
+  },
+  receber: (pagamento, data) => comAviso(alterar(() => store.atualizar("pagamentos", pagamento.id, { recebido_em: data }), data ? "Marcado como recebido" : "Voltou a por receber")),
+  guardarMeta: (meta) => comAviso(alterar(() => store.guardarMeta(meta))),
+};
+
+function desenhar() {
+  if (!dados) return;
+  const [ecra = "inicio", id] = location.hash.replace(/^#\/?/, "").split("/");
+  const nome = ECRAS[ecra] ? ecra : "inicio";
+  const c = contexto();
+  const conteudo = nome === "clientes" && id ? V.cliente(c, id) : V[nome](c);
+  const principal = h("main", { class: "conteudo", id: "conteudo" }, conteudo);
+  raiz.replaceChildren(
+    h("header", { class: "barra-topo" },
+      h("a", { href: "#/inicio", class: "marca" }, h("img", { src: "logo-white.png", alt: "Insightory.Lab" })),
+      h("nav", { "aria-label": "Secções" }, Object.entries(ECRAS).map(([k, t]) =>
+        h("a", { href: `#/${k}`, "aria-current": k === nome ? "page" : null }, t))),
+      h("div", { class: "sessao" }, h("span", null, DEMO ? "Demonstração" : quem), botao("Sair", sair, "btn--texto"))),
+    DEMO ? h("p", { class: "faixa" }, "Modo de demonstração: dados inventados, nada é guardado.") : null,
+    principal);
+  document.title = `${ECRAS[nome]} · Painel`;
+}
+
+async function sair() {
+  await store.sair();
+  dados = null;
+  ecraEntrada();
+}
+
+function ecraEntrada(erroInicial = "") {
+  const erro = h("p", { class: "erro", role: "alert" }, erroInicial);
+  const email = h("input", { type: "email", autocomplete: "username", placeholder: "Email", "aria-label": "Email", required: true, disabled: !store });
+  const password = h("input", { type: "password", autocomplete: "current-password", placeholder: "Palavra-passe", "aria-label": "Palavra-passe", required: true, disabled: !store });
+  const entrar = h("button", { type: "submit", class: "btn btn--cheio", disabled: !store }, "Entrar");
+  if (!store) erro.textContent = "Falta a chave pública do Supabase em js/config.js.";
+  raiz.replaceChildren(h("main", { class: "entrada" },
+    h("form", {
+      class: "entrada__form",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        entrar.disabled = true;
+        erro.textContent = "";
+        try {
+          quem = await store.entrar(email.value.trim(), password.value);
+          await recarregar();
+        } catch (falha) {
+          erro.textContent = falha.message;
+          entrar.disabled = false;
+        }
+      },
+    }, email, password, entrar, erro)));
+  document.title = "Painel";
+}
+
+window.addEventListener("hashchange", () => {
+  desenhar();
+  window.scrollTo(0, 0);
+});
+
+(async () => {
+  if (!store) return ecraEntrada();
+  try {
+    quem = await store.sessao();
+    if (!quem) return ecraEntrada();
+    await recarregar();
+  } catch (falha) {
+    ecraEntrada(falha.message);
+  }
+})();
