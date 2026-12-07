@@ -47,7 +47,7 @@ export function formCliente(c, cliente) {
         ? c.acoes.guardar("clientes", dados, cliente.id)
         : c.acoes.novoCliente(dados, contacto_nome && { nome: contacto_nome, email: contacto_email, telefone: contacto_telefone, principal: true }),
     apagar: cliente && (() => c.acoes.apagar("clientes", cliente.id,
-      `Apagar ${cliente.nome}? Apaga também os contactos, projetos, propostas e pagamentos, incluindo os já recebidos. Não há como recuperar.`, "#/clientes")),
+      `Apagar ${cliente.nome}? Apaga também os contactos, projetos, propostas, pagamentos e faturas, incluindo os já recebidos. Não há como recuperar.`, "#/clientes")),
   });
 }
 
@@ -82,7 +82,7 @@ function formProjeto(c, clienteId, projeto) {
       { nome: "notas", rotulo: "Notas", tipo: "textarea" },
     ],
     guardar: (dados) => c.acoes.guardar("projetos", { ...dados, cliente_id: clienteId }, projeto?.id),
-    apagar: projeto && (() => c.acoes.apagar("projetos", projeto.id, `Apagar o projeto ${projeto.nome}, com as suas propostas e pagamentos?`)),
+    apagar: projeto && (() => c.acoes.apagar("projetos", projeto.id, `Apagar o projeto ${projeto.nome}, com as suas propostas, pagamentos e faturas?`)),
   });
 }
 
@@ -136,10 +136,28 @@ function formPagamento(c, pagamento, projetoId) {
 
 /* ---------- blocos partilhados ---------- */
 
+/** Anexar, abrir ou remover a fatura de um pagamento. Um recebido sem fatura pede-a em tinta cheia. */
+function celulaFatura(c, p) {
+  const escolher = h("input", {
+    type: "file", accept: "application/pdf,image/png,image/jpeg", hidden: true, "aria-label": `Anexar fatura a ${p.descricao}`,
+    onchange: (e) => {
+      const ficheiro = e.target.files[0];
+      e.target.value = "";
+      if (ficheiro) c.acoes.anexarFatura(p, ficheiro);
+    },
+  });
+  if (!p.fatura_ficheiro) {
+    return h("span", { class: `fatura${p.recebido_em ? " fatura--falta" : ""}` }, escolher, botao("Anexar fatura", () => escolher.click(), "btn--texto fatura__anexar"));
+  }
+  return h("span", { class: "fatura" },
+    botao(p.fatura_nome || "Fatura", () => c.acoes.abrirFatura(p), "btn--texto btn--item fatura__abrir"),
+    botao("Remover", () => c.acoes.removerFatura(p), "btn--texto fatura__remover"));
+}
+
 function tabelaPagamentos(c, lista, vazio, comCliente = true) {
   const colunas = [
     ...(comCliente ? [{ titulo: "Cliente" }] : []),
-    { titulo: "Descrição" }, { titulo: "Vence" }, { titulo: "Sem IVA", num: true }, { titulo: "Com IVA", num: true }, { titulo: "" },
+    { titulo: "Descrição" }, { titulo: "Vence" }, { titulo: "Sem IVA", num: true }, { titulo: "Com IVA", num: true }, { titulo: "Fatura" }, { titulo: "" },
   ];
   return tabela(colunas, lista.map((p) => {
     const estado = L.estadoPagamento(p, c.hoje);
@@ -152,7 +170,7 @@ function tabelaPagamentos(c, lista, vazio, comCliente = true) {
         ...(comCliente ? [ligacaoCliente(de(c.d, p.projeto_id).cliente)] : []),
         botao(p.descricao, () => formPagamento(c, p), "btn--texto btn--item"),
         h("span", { class: estado === "atraso" ? "atraso" : "" }, dataPT(p.vence_em), estado === "atraso" ? " (em atraso)" : ""),
-        euros(p.valor), euros(L.comIva(p.valor, p.iva)), acao,
+        euros(p.valor), euros(L.comIva(p.valor, p.iva)), celulaFatura(c, p), acao,
       ],
     };
   }), vazio);
@@ -414,7 +432,7 @@ const EXPORTAR = {
   contactos: ["cliente", "nome", "cargo", "email", "telefone", "principal"],
   projetos: ["cliente", "nome", "estado", "inicio", "fim", "servicos", "objetivo", "notas"],
   propostas: ["cliente", "projeto", "titulo", "estado", "valor_unico", "prestacoes", "valor_mensal", "meses", "iva", "enviada_em", "decidida_em", "proximo_passo", "proximo_contacto", "notas"],
-  pagamentos: ["cliente", "projeto", "descricao", "valor", "iva", "vence_em", "recebido_em"],
+  pagamentos: ["cliente", "projeto", "descricao", "valor", "iva", "vence_em", "recebido_em", "fatura_nome"],
 };
 
 function exportar(c, nome) {

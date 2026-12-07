@@ -39,7 +39,19 @@ const comAviso = async (promessa) => {
   }
 };
 
-const porReceberDe = (propostaId) => dados.pagamentos.filter((p) => p.proposta_id === propostaId && !p.recebido_em);
+const TIPOS_FATURA = ["application/pdf", "image/png", "image/jpeg"];
+const MAX_FATURA = 10 * 1024 * 1024;
+
+/** Por receber e sem fatura: o que se pode refazer ou apagar sem perder nada que já foi emitido. */
+const porReceberDe = (propostaId) => dados.pagamentos.filter((p) => p.proposta_id === propostaId && !p.recebido_em && !p.fatura_ficheiro);
+
+/** Caminhos das faturas que desaparecem junto com o que se apaga (pagamento, projeto ou cliente). */
+function faturasDe(tabela, id) {
+  const projetos = tabela === "clientes" ? dados.projetos.filter((p) => p.cliente_id === id).map((p) => p.id) : tabela === "projetos" ? [id] : [];
+  const pagamentos = tabela === "pagamentos" ? dados.pagamentos.filter((p) => p.id === id) : dados.pagamentos.filter((p) => projetos.includes(p.projeto_id));
+  return pagamentos.map((p) => p.fatura_ficheiro).filter(Boolean);
+}
+const limparFaturas = (caminhos) => store.removerFicheiros(caminhos).catch(() => {}); // se ficar algum, é só um ficheiro privado esquecido
 
 /** Ajusta os pagamentos a uma proposta que acabou de ser guardada. */
 async function acertarPagamentos(antes, depois) {
@@ -49,8 +61,8 @@ async function acertarPagamentos(antes, depois) {
   const aceite = depois.estado === "aceite";
   if (!aceite && antes?.estado !== "aceite") return;
   if (antes) for (const p of porReceberDe(antes.id)) await store.apagar("pagamentos", p.id);
-  // o que já foi recebido fica como está: as mensalidades repetidas são ignoradas na inserção
-  const recebidos = dados.pagamentos.filter((p) => p.proposta_id === depois.id && p.recebido_em);
+  // o que já foi recebido, ou já tem fatura, fica como está: as mensalidades repetidas são ignoradas na inserção
+  const recebidos = dados.pagamentos.filter((p) => p.proposta_id === depois.id && (p.recebido_em || p.fatura_ficheiro));
   if (aceite) await store.inserirParcelas(L.planoPagamentos(depois, L.hojeISO(), recebidos));
 }
 
@@ -87,15 +99,17 @@ const acoes = {
   },
   async apagar(tabela, id, pergunta, depois) {
     if (!(await confirmar(pergunta))) return false;
+    const faturas = faturasDe(tabela, id);
     await comAviso(alterar(async () => {
       if (depois) location.hash = depois;
       await store.apagar(tabela, id);
+      await limparFaturas(faturas);
     }, "Apagado"));
     return true;
   },
   guardarProposta,
   async apagarProposta(proposta) {
-    if (!(await confirmar(`Apagar a proposta "${proposta.titulo}"? Os pagamentos por receber também são apagados; os recebidos ficam.`))) return false;
+    if (!(await confirmar(`Apagar a proposta "${proposta.titulo}"? Os pagamentos por receber e sem fatura também são apagados; os recebidos e os que já têm fatura ficam.`))) return false;
     await comAviso(alterar(async () => {
       for (const p of porReceberDe(proposta.id)) await store.apagar("pagamentos", p.id);
       await store.apagar("propostas", proposta.id);
@@ -104,11 +118,32 @@ const acoes = {
   },
   async mudarEstado(proposta, novo) {
     if (proposta.estado === "aceite" && porReceberDe(proposta.id).length &&
-        !(await confirmar("Ao tirar de \"Aceite\", os pagamentos por receber desta proposta são apagados.", "Continuar"))) return desenhar();
+        !(await confirmar("Ao tirar de \"Aceite\", os pagamentos por receber e sem fatura desta proposta são apagados.", "Continuar"))) return desenhar();
     await comAviso(guardarProposta({ estado: novo }, proposta));
   },
   receber: (pagamento, data) => comAviso(alterar(() => store.atualizar("pagamentos", pagamento.id, { recebido_em: data }), data ? "Marcado como recebido" : "Voltou a por receber")),
   guardarMeta: (meta) => comAviso(alterar(() => store.guardarMeta(meta))),
+  anexarFatura: (pagamento, ficheiro) => comAviso((async () => {
+    if (!TIPOS_FATURA.includes(ficheiro.type)) throw new Error("A fatura tem de ser PDF, PNG ou JPG.");
+    if (ficheiro.size > MAX_FATURA) throw new Error("A fatura passa dos 10 MB.");
+    await alterar(() => store.anexarFatura(pagamento, ficheiro), "Fatura guardada");
+  })()),
+  async removerFatura(pagamento) {
+    if (!(await confirmar(`Remover a fatura de "${pagamento.descricao}"? O ficheiro é apagado.`, "Remover"))) return;
+    await comAviso(alterar(() => store.removerFatura(pagamento), "Fatura removida"));
+  },
+  /** A janela abre já, no clique, para o navegador não a bloquear; a ligação (privada, temporária) chega depois. */
+  async abrirFatura(pagamento) {
+    const janela = window.open("about:blank", "_blank");
+    if (!janela) return aviso("O navegador bloqueou a janela. Permita pop-ups neste endereço.", true);
+    janela.opener = null;
+    try {
+      janela.location.href = await store.urlFatura(pagamento.fatura_ficheiro);
+    } catch (erro) {
+      janela.close();
+      aviso(erro.message, true);
+    }
+  },
 };
 
 function desenhar() {

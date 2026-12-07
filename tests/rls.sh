@@ -19,6 +19,13 @@ create table auth.users (id uuid primary key, email text);
 create function auth.uid() returns uuid language sql stable as
 $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 grant usage on schema public, auth to anon, authenticated;
+-- o depósito de ficheiros do Supabase, em ponto pequeno: o que interessa é o RLS de storage.objects
+create schema storage;
+create table storage.buckets (id text primary key, name text, public boolean not null default false, file_size_limit bigint, allowed_mime_types text[]);
+create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets (id), name text);
+alter table storage.objects enable row level security;
+grant usage on schema storage to anon, authenticated;
+grant select, insert, update, delete on storage.objects to anon, authenticated;
 -- o Supabase dá privilégios por omissão a estes roles: o SQL do painel tem de os retirar
 alter default privileges in schema public grant all on tables to anon, authenticated;
 insert into auth.users values ('00000000-0000-0000-0000-00000000000a', 'geral@insightorylab.com'),
@@ -27,6 +34,8 @@ SQL
 
 run -f sql/painel.sql
 run -f sql/painel.sql # tem de poder correr duas vezes
+run -f sql/faturas.sql
+run -f sql/faturas.sql # idem
 
 run <<'SQL'
 create function pg_temp.espera_erro(comando text, que text) returns void language plpgsql as $$
@@ -83,5 +92,24 @@ select pg_temp.confirma((select nome = 'Cliente de teste' from painel_clientes),
 select pg_temp.confirma((select count(*) = 1 from painel_pagamentos), 'pagamento intacto');
 delete from painel_clientes;
 select pg_temp.confirma((select count(*) = 0 from painel_pagamentos) and (select count(*) = 0 from painel_propostas), 'cascata');
+
+-- faturas: depósito privado, só admins
+select pg_temp.confirma(exists (select 1 from information_schema.columns where table_name = 'painel_pagamentos' and column_name in ('fatura_ficheiro')), 'coluna da fatura');
+select pg_temp.confirma((select not public and file_size_limit = 10485760 from storage.buckets where id = 'painel-faturas'), 'depósito privado, até 10 MB');
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into storage.objects (bucket_id, name) values ('painel-faturas', 'pagamento/1-fatura.pdf');
+select pg_temp.confirma((select count(*) = 1 from storage.objects), 'admin guarda e vê a fatura');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.confirma((select count(*) = 0 from storage.objects), 'intruso não vê faturas');
+select pg_temp.espera_erro($c$insert into storage.objects (bucket_id, name) values ('painel-faturas', 'pagamento/2-intruso.pdf')$c$, 'intruso enviar fatura');
+update storage.objects set name = 'alterada';
+delete from storage.objects;
+set role anon;
+set request.jwt.claim.sub = '';
+select pg_temp.espera_erro($c$insert into storage.objects (bucket_id, name) values ('painel-faturas', 'pagamento/3-anonimo.pdf')$c$, 'anónimo enviar fatura');
+select pg_temp.confirma((select count(*) = 0 from storage.objects), 'anónimo não vê faturas');
+reset role;
+select pg_temp.confirma((select count(*) = 1 and min(name) = 'pagamento/1-fatura.pdf' from storage.objects), 'fatura intacta');
 SQL
 echo "RLS: todos os testes passaram"

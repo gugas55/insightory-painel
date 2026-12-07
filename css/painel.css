@@ -50,7 +50,8 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 
 /* moldura */
 .barra-topo { display: flex; align-items: center; gap: var(--e6); background: var(--tinta); color: var(--papel); padding: 0 clamp(16px, 4vw, 48px); min-height: 60px; position: sticky; top: 0; z-index: 5; }
-.marca img { height: 17px; display: block; }
+/* o PNG tem margem à volta: a tinta ocupa ~36% da altura, por isso a imagem é grande e a margem esquerda compensada */
+.marca img { height: 46px; display: block; margin-left: -6px; }
 .barra-topo nav { display: flex; gap: var(--e1); flex: 1; overflow-x: auto; }
 .barra-topo nav a { text-decoration: none; padding: 19px 12px 17px; border-bottom: 2px solid transparent; color: #b9b9c0; white-space: nowrap; }
 .barra-topo nav a[aria-current] { color: var(--papel); border-color: var(--papel); }
@@ -59,7 +60,8 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .sessao .btn { color: var(--papel); }
 .barra-topo :focus-visible { outline-color: var(--papel); }
 .faixa { background: var(--tinta); color: #d9d9de; border-top: 1px solid #26272c; padding: 6px clamp(16px, 4vw, 48px); font-size: 13px; }
-.conteudo { max-width: 1160px; margin: 0 auto; padding: var(--e6) clamp(16px, 4vw, 48px) 96px; }
+/* os painéis vão de margem a margem, com a mesma margem lateral da barra de topo, para os dois alinharem */
+.conteudo { padding: var(--e6) clamp(16px, 4vw, 48px) 96px; }
 .conteudo > * + * { margin-top: var(--e5); }
 .topo { display: flex; align-items: center; justify-content: space-between; gap: var(--e4); flex-wrap: wrap; }
 .voltar { color: var(--suave); }
@@ -75,7 +77,7 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .painel__topo { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); flex-wrap: wrap; min-height: 52px; padding: var(--e2) var(--recuo); border-bottom: 1px solid var(--linha); }
 .painel__topo:last-child { border-bottom: 0; }
 .painel__barra { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e3); padding: var(--e3) var(--recuo); border-bottom: 1px solid var(--linha); }
-.painel__barra input[type="search"] { flex: 1; min-width: 220px; }
+.painel__barra input[type="search"] { flex: 1 1 320px; max-width: 560px; }
 .painel__corpo { padding: var(--e4) var(--recuo); }
 .painel__sub { display: flex; align-items: center; justify-content: space-between; gap: var(--e3); padding: var(--e2) var(--recuo); min-height: 44px; border-top: 1px solid var(--linha); }
 .painel__sub h4 { font-weight: 600; }
@@ -114,7 +116,7 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
   background: repeating-linear-gradient(to bottom, var(--linha) 0 1px, transparent 1px 38px); }
 .grafico__col { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; min-width: 0; }
 .grafico__valor { font-size: 12px; font-weight: 500; line-height: 1; padding-bottom: var(--e1); white-space: nowrap; }
-.grafico__col i { display: block; flex: none; width: min(100%, 44px); height: calc((100% - 20px) * var(--h, 0)); background: var(--tinta); border-radius: 2px 2px 0 0; }
+.grafico__col i { display: block; flex: none; width: min(100%, 64px); height: calc((100% - 20px) * var(--h, 0)); background: var(--tinta); border-radius: 2px 2px 0 0; }
 .grafico__eixo { display: grid; grid-template-columns: repeat(12, 1fr); gap: var(--e3); padding-top: var(--e2); }
 .grafico__eixo span { font-size: 12px; color: var(--suave); text-align: center; }
 .grafico__eixo .atual { color: var(--tinta); font-weight: 600; }
@@ -147,6 +149,14 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .tabela tr.atraso { color: inherit; font-weight: inherit; } /* só a data e o valor em atraso ficam a vermelho */
 .recebido { color: var(--certo); font-size: 13px; white-space: nowrap; }
 .recebido .btn { margin-left: var(--e2); font-size: 13px; color: var(--suave); }
+.tabela tr.recebido { color: inherit; font-size: inherit; white-space: normal; } /* só o "Recebido em…" fica verde */
+/* fatura de um pagamento: nome do ficheiro e remover, ou o convite a anexar */
+.fatura { display: inline-flex; align-items: center; gap: var(--e3); }
+.fatura__abrir { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.fatura__anexar { font-size: 14px; color: var(--suave); }
+.fatura__remover { font-size: 13px; color: var(--suave); }
+.fatura__anexar:hover, .fatura__remover:hover { color: var(--tinta); }
+.fatura--falta .fatura__anexar { color: var(--tinta); font-weight: 500; }
 .mes { display: flex; align-items: center; gap: var(--e3); }
 .mes strong { min-width: 150px; text-align: center; }
 .folga { flex: 1; }
@@ -205,7 +215,9 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
   .grafico__area, .grafico__eixo { gap: 3px; }
   .grafico__valor { display: none; }
   .grafico__eixo span { font-size: 10px; }
-  .painel__barra input[type="search"] { min-width: 0; flex-basis: 100%; }
+  .marca img { height: 38px; margin-left: -5px; }
+  .painel__barra input[type="search"] { max-width: none; flex-basis: 100%; }
+  .fatura { flex-wrap: wrap; justify-content: flex-end; }
   .mes strong { min-width: 0; flex: 1; }
   /* no telemóvel cada linha passa a bloco, com o nome da coluna ao lado */
   .tabela, .tabela tbody, .tabela tr, .tabela td { display: block; }

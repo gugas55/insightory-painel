@@ -17,6 +17,8 @@ select id, 'Nome' from auth.users where email = 'email@exemplo.com' on conflict 
 
 6. **Project Settings → API Keys**: copiar a chave pública (*publishable* ou *anon*) para `chave` em `js/config.js`. Nunca a *service_role*.
 
+7. **Faturas** (para as poder anexar aos pagamentos): no SQL Editor, colar `sql/faturas.sql` e **Run**. Cria o depósito privado `painel-faturas` (PDF, PNG ou JPG, até 10 MB) e as colunas `fatura_ficheiro` e `fatura_nome` em `painel_pagamentos`. Só admins leem e enviam; o ficheiro abre por uma ligação que expira em 2 minutos. Sem este passo, o painel avisa "As faturas ainda não estão ativas".
+
 Para retirar um admin: `delete from public.painel_admins where user_id = (select id from auth.users where email = '...');`
 
 Palavra-passe esquecida: redefinir em Authentication → Users.
@@ -47,7 +49,7 @@ O segundo precisa do Postgres instalado (Homebrew) e testa as regras de acesso n
 - Aceitar uma proposta cria os pagamentos. Alterar valores ou datas de uma proposta aceite refaz os que estão por receber.
 - Uma mensalidade sem fim cria 12 meses e o painel vai acrescentando. Para a terminar, indicar *Fim da mensalidade* na proposta.
 - As metas contam o que foi recebido, pela data de recebimento.
-- O painel não emite faturas.
+- O painel não emite faturas: guarda as que emites noutro programa. Cada pagamento tem uma coluna **Fatura** para anexar o PDF (ou imagem), abri-lo ou removê-lo. Um pagamento recebido sem fatura pede-a em destaque. Alterar uma proposta aceite não mexe nos pagamentos que já têm fatura.
 
 ## Publicar
 

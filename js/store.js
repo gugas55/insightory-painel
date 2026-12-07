@@ -5,11 +5,18 @@ export const TABELAS = ["servicos", "clientes", "contactos", "projetos", "propos
 export const DEMO = new URLSearchParams(location.search).has("demo") && ["localhost", "127.0.0.1"].includes(location.hostname);
 const PAGINA = 1000;
 const SEM_ACESSO = "Esta conta não tem acesso ao painel.";
+const DEPOSITO = "painel-faturas";
+
+/** Nome do ficheiro sem acentos nem símbolos, para servir de caminho no depósito. */
+const nomeSeguro = (nome) => nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(-80) || "fatura";
 
 function mensagem(erro) {
   const texto = erro?.message || "";
   if (/invalid login credentials/i.test(texto)) return "Email ou palavra-passe errados.";
   if (/failed to fetch|network/i.test(texto)) return "Sem ligação ao servidor. Verifique a internet e tente outra vez.";
+  if (/fatura_|bucket not found|painel-faturas/i.test(texto)) return "As faturas ainda não estão ativas na base de dados (correr sql/faturas.sql).";
+  if (/exceeded the maximum allowed size|payload too large/i.test(texto)) return "A fatura passa dos 10 MB.";
+  if (/mime type/i.test(texto)) return "A fatura tem de ser PDF, PNG ou JPG.";
   if (/painel_|schema cache|does not exist/i.test(texto)) return "A base de dados do painel ainda não está criada (correr sql/painel.sql).";
   return texto || "Não foi possível concluir a operação.";
 }
@@ -66,6 +73,34 @@ function storeSupabase({ url, chave }) {
     // parcelas repetidas são ignoradas, para dois admins ao mesmo tempo não duplicarem mensalidades
     inserirParcelas: async (linhas) =>
       linhas.length ? ok(await t("pagamentos").upsert(linhas, { onConflict: "proposta_id,tipo,parcela", ignoreDuplicates: true })) : null,
+
+    /** Envia o ficheiro e só depois o liga ao pagamento; a fatura anterior, se houver, apaga-se no fim. */
+    async anexarFatura(pagamento, ficheiro) {
+      const caminho = `${pagamento.id}/${Date.now()}-${nomeSeguro(ficheiro.name)}`;
+      const envio = await sb.storage.from(DEPOSITO).upload(caminho, ficheiro, { contentType: ficheiro.type });
+      if (envio.error) throw new Error(mensagem(envio.error));
+      try {
+        ok(await t("pagamentos").update({ fatura_ficheiro: caminho, fatura_nome: ficheiro.name }).eq("id", pagamento.id).select().single());
+      } catch (erro) {
+        await sb.storage.from(DEPOSITO).remove([caminho]);
+        throw erro;
+      }
+      if (pagamento.fatura_ficheiro) await sb.storage.from(DEPOSITO).remove([pagamento.fatura_ficheiro]);
+    },
+    async removerFatura(pagamento) {
+      ok(await t("pagamentos").update({ fatura_ficheiro: null, fatura_nome: null }).eq("id", pagamento.id).select().single());
+      if (pagamento.fatura_ficheiro) await sb.storage.from(DEPOSITO).remove([pagamento.fatura_ficheiro]);
+    },
+    // ao apagar pagamentos, projetos ou clientes as linhas vão-se sozinhas; os ficheiros têm de ser apagados à parte
+    async removerFicheiros(caminhos) {
+      if (caminhos.length) await sb.storage.from(DEPOSITO).remove(caminhos);
+    },
+    /** Ligação temporária (2 minutos): o depósito é privado. */
+    async urlFatura(caminho) {
+      const { data, error } = await sb.storage.from(DEPOSITO).createSignedUrl(caminho, 120);
+      if (error) throw new Error(mensagem(error));
+      return data.signedUrl;
+    },
   };
 }
 
@@ -105,8 +140,21 @@ function dadosDemo() {
   return { servicos, clientes, contactos, projetos, propostas, pagamentos, metas, admins: [{ nome: "Demonstração", criado_em: hoje }] };
 }
 
+// PDF mínimo, só para o modo de demonstração ter uma fatura que se possa abrir.
+const PDF_DEMO = "%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+  + "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 320 120]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n"
+  + "4 0 obj<</Length 55>>stream\nBT /F1 14 Tf 24 60 Td (Fatura de demonstracao) Tj ET\nendstream endobj\n"
+  + "5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n";
+
 function storeMemoria() {
   const dados = dadosDemo();
+  const ficheiros = new Map();
+  const comFatura = dados.pagamentos.find((p) => p.recebido_em);
+  for (const p of dados.pagamentos) Object.assign(p, { fatura_ficheiro: null, fatura_nome: null });
+  if (comFatura) {
+    Object.assign(comFatura, { fatura_ficheiro: `demo/${comFatura.id}/FT-2026-014.pdf`, fatura_nome: "FT-2026-014.pdf" });
+    ficheiros.set(comFatura.fatura_ficheiro, new File([PDF_DEMO], "FT-2026-014.pdf", { type: "application/pdf" }));
+  }
   let contador = 0;
   const copia = (v) => JSON.parse(JSON.stringify(v));
   const inserir = async (nome, linha) => {
@@ -139,9 +187,23 @@ function storeMemoria() {
     async inserirParcelas(linhas) {
       for (const l of linhas) {
         const existe = dados.pagamentos.some((p) => p.proposta_id === l.proposta_id && p.tipo === l.tipo && p.parcela === l.parcela);
-        if (!existe) await inserir("pagamentos", l);
+        if (!existe) await inserir("pagamentos", { fatura_ficheiro: null, fatura_nome: null, ...l });
       }
     },
+    async anexarFatura(pagamento, ficheiro) {
+      const p = dados.pagamentos.find((x) => x.id === pagamento.id);
+      ficheiros.delete(p.fatura_ficheiro);
+      const caminho = `demo/${p.id}/${nomeSeguro(ficheiro.name)}`;
+      ficheiros.set(caminho, ficheiro);
+      Object.assign(p, { fatura_ficheiro: caminho, fatura_nome: ficheiro.name });
+    },
+    async removerFatura(pagamento) {
+      const p = dados.pagamentos.find((x) => x.id === pagamento.id);
+      ficheiros.delete(p.fatura_ficheiro);
+      Object.assign(p, { fatura_ficheiro: null, fatura_nome: null });
+    },
+    removerFicheiros: async (caminhos) => caminhos.forEach((c) => ficheiros.delete(c)),
+    urlFatura: async (caminho) => URL.createObjectURL(ficheiros.get(caminho)),
   };
 }
 
