@@ -1,6 +1,6 @@
 // Os ecrãs. Cada um recebe o contexto {d: dados, hoje, acoes, estado: filtros} e devolve elementos.
 import * as L from "./logic.js";
-import { h, euros, dataPT, MESES, botao, tabela, barra, formulario } from "./ui.js";
+import { h, euros, eurosCurto, dataPT, MESES, botao, tabela, barra, formulario } from "./ui.js";
 
 export const CLIENTE = { potencial: "Potencial", ativo: "Ativo", antigo: "Antigo" };
 export const PROJETO = { por_iniciar: "Por iniciar", em_curso: "Em curso", em_pausa: "Em pausa", concluido: "Concluído", cancelado: "Cancelado" };
@@ -159,7 +159,13 @@ function tabelaPagamentos(c, lista, vazio, comCliente = true) {
 }
 
 const cabecalho = (titulo, ...acoes) => h("header", { class: "topo" }, h("h1", null, titulo), h("div", { class: "topo__acoes" }, acoes));
-const seccao = (titulo, acao, ...conteudo) => h("section", { class: "seccao" }, h("div", { class: "seccao__topo" }, h("h2", null, titulo), acao), ...conteudo);
+/** Painel: cabeçalho com título e ação, depois o conteúdo encostado às bordas. */
+const seccao = (titulo, acao, ...conteudo) => h("section", { class: "painel" }, h("header", { class: "painel__topo" }, h("h2", null, titulo), acao), ...conteudo);
+/** Faixa de subtítulo dentro de um painel que tem mais do que uma tabela. */
+const sub = (titulo, acao) => h("div", { class: "painel__sub" }, h("h4", null, titulo), acao);
+const painelVazio = (texto) => h("div", { class: "painel" }, h("p", { class: "vazio" }, texto));
+const numero = (rotulo, valor, nota, classe = "") =>
+  h("div", { class: `numero ${classe}`.trim() }, h("span", null, rotulo), h("strong", null, valor), h("small", null, nota));
 
 /* ---------- Início ---------- */
 
@@ -175,35 +181,34 @@ export function inicio(c) {
     .filter((p) => L.ABERTAS.includes(p.estado))
     .sort((a, b) => (a.proximo_contacto || "9999").localeCompare(b.proximo_contacto || "9999"));
 
-  const numero = (rotulo, valor, nota, classe = "") =>
-    h("div", { class: `numero ${classe}` }, h("span", null, rotulo), h("strong", null, valor), h("small", null, nota));
   const metaTexto = (recebido, meta) => (meta ? `de ${euros(meta)} (${Math.round((recebido / meta) * 100)}%)` : "sem meta definida");
+  const recebido = (rotulo, valor, meta) =>
+    h("div", null, h("span", null, rotulo), h("strong", null, euros(valor)), barra(valor, meta), h("small", null, metaTexto(valor, meta)));
+  const total12 = L.soma(valores);
+
+  const grafico = h("div", { class: "grafico" },
+    h("div", { class: "grafico__area" }, meses.map((m, i) => {
+      const coluna = h("i", null);
+      coluna.style.setProperty("--h", valores[i] / maximo);
+      return h("div", { class: "grafico__col", title: `${MESES[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}: ${euros(valores[i])}` },
+        valores[i] > 0 ? h("span", { class: "grafico__valor" }, eurosCurto(valores[i])) : null, coluna);
+    })),
+    h("div", { class: "grafico__eixo" }, meses.map((m, i) =>
+      h("span", { class: i === meses.length - 1 ? "atual" : "" }, MESES[Number(m.slice(5)) - 1].slice(0, 3)))),
+    total12 === 0 ? h("p", { class: "grafico__vazio" }, "Ainda sem recebimentos nestes 12 meses.") : null);
 
   return [
     cabecalho("Início", botao("Novo cliente", () => formCliente(c), "btn--cheio")),
-    h("section", { class: "destaque" },
-      h("div", null,
-        h("span", null, `Recebido em ${MESES[mes - 1].toLowerCase()}`),
-        h("strong", null, euros(r.recebidoMes)),
-        barra(r.recebidoMes, r.metaMes),
-        h("small", null, metaTexto(r.recebidoMes, r.metaMes))),
-      h("div", null,
-        h("span", null, `Recebido em ${ano}`),
-        h("strong", null, euros(r.recebidoAno)),
-        barra(r.recebidoAno, r.metaAno),
-        h("small", null, metaTexto(r.recebidoAno, r.metaAno)))),
-    h("section", { class: "numeros" },
-      numero("Em atraso", euros(r.emAtraso), "por receber, já vencido", r.emAtraso > 0 ? "numero--alerta" : ""),
-      numero("A receber", euros(r.aReceber30), "nos próximos 30 dias"),
-      numero("Propostas em aberto", euros(r.valorAberto), r.nAbertas === 1 ? "1 proposta" : `${r.nAbertas} propostas`),
-      numero("Mensalidades ativas", euros(r.mensal), "por mês, sem IVA")),
-    seccao("Recebido nos últimos 12 meses", null,
-      h("div", { class: "grafico" }, meses.map((m, i) => {
-        const coluna = h("i", null);
-        coluna.style.height = `${(valores[i] / maximo) * 100}%`;
-        return h("div", { title: `${MESES[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}: ${euros(valores[i])}` },
-          h("div", null, coluna), h("span", null, MESES[Number(m.slice(5)) - 1].slice(0, 3)));
-      }))),
+    h("section", { class: "painel", "aria-label": "Resumo" },
+      h("div", { class: "destaque" },
+        recebido(`Recebido em ${MESES[mes - 1].toLowerCase()}`, r.recebidoMes, r.metaMes),
+        recebido(`Recebido em ${ano}`, r.recebidoAno, r.metaAno)),
+      h("div", { class: "numeros" },
+        numero("Em atraso", euros(r.emAtraso), "por receber, já vencido", r.emAtraso > 0 ? "numero--alerta" : ""),
+        numero("A receber", euros(r.aReceber30), "nos próximos 30 dias"),
+        numero("Propostas em aberto", euros(r.valorAberto), r.nAbertas === 1 ? "1 proposta" : `${r.nAbertas} propostas`),
+        numero("Mensalidades ativas", euros(r.mensal), "por mês, sem IVA"))),
+    seccao("Recebido nos últimos 12 meses", h("span", { class: "total" }, `${euros(total12)} no total`), grafico),
     seccao("A cobrar", h("a", { href: "#/pagamentos" }, "Todos os pagamentos"),
       tabelaPagamentos(c, cobrar, "Nada em atraso nem a vencer nos próximos 30 dias.")),
     seccao("A seguir", h("a", { href: "#/propostas" }, "Todas as propostas"),
@@ -222,6 +227,7 @@ export function inicio(c) {
 
 export function clientes(c) {
   const corpo = h("div", null);
+  const contagem = h("span", { class: "total" });
   const desenhar = () => {
     const procura = (c.estado.procura || "").toLowerCase();
     const lista = [...c.d.clientes].sort(porNome).filter((cl) => {
@@ -229,6 +235,7 @@ export function clientes(c) {
       const contactos = c.d.contactos.filter((k) => k.cliente_id === cl.id).map((k) => `${k.nome} ${k.email} ${k.telefone}`);
       return !procura || [cl.nome, cl.nif, ...contactos].join(" ").toLowerCase().includes(procura);
     });
+    contagem.textContent = lista.length === 1 ? "1 cliente" : `${lista.length} clientes`;
     corpo.replaceChildren(tabela(
       [{ titulo: "Cliente" }, { titulo: "Estado" }, { titulo: "Contacto" }, { titulo: "Projetos", num: true }, { titulo: "Recebido", num: true }, { titulo: "Em atraso", num: true }],
       lista.map((cl) => {
@@ -252,12 +259,14 @@ export function clientes(c) {
   desenhar();
   return [
     cabecalho("Clientes", botao("Novo cliente", () => formCliente(c), "btn--cheio")),
-    h("div", { class: "filtros" },
-      h("input", { type: "search", placeholder: "Procurar por nome, NIF, email ou telefone", "aria-label": "Procurar clientes", value: c.estado.procura || "",
-        oninput: (e) => { c.estado.procura = e.target.value; desenhar(); } }),
-      h("select", { "aria-label": "Filtrar por estado", onchange: (e) => { c.estado.filtroCliente = e.target.value; desenhar(); } },
-        [["", "Todos os estados"], ...Object.entries(CLIENTE)].map(([v, t]) => h("option", { value: v, selected: v === (c.estado.filtroCliente || "") }, t)))),
-    corpo,
+    h("section", { class: "painel" },
+      h("div", { class: "painel__barra" },
+        h("input", { type: "search", placeholder: "Procurar por nome, NIF, email ou telefone", "aria-label": "Procurar clientes", value: c.estado.procura || "",
+          oninput: (e) => { c.estado.procura = e.target.value; desenhar(); } }),
+        h("select", { "aria-label": "Filtrar por estado", onchange: (e) => { c.estado.filtroCliente = e.target.value; desenhar(); } },
+          [["", "Todos os estados"], ...Object.entries(CLIENTE)].map(([v, t]) => h("option", { value: v, selected: v === (c.estado.filtroCliente || "") }, t))),
+        contagem),
+      corpo),
   ];
 }
 
@@ -272,7 +281,7 @@ export function cliente(c, id) {
   return [
     h("p", { class: "voltar" }, h("a", { href: "#/clientes" }, "← Clientes")),
     cabecalho([cl.nome, " ", estadoTag(cl.estado, CLIENTE[cl.estado])], botao("Editar cliente", () => formCliente(c, cl))),
-    ficha.length ? h("dl", { class: "ficha" }, ficha.map(([t, v]) => h("div", null, h("dt", null, t), h("dd", null, v)))) : null,
+    ficha.length ? h("section", { class: "painel" }, h("dl", { class: "ficha painel__corpo" }, ficha.map(([t, v]) => h("div", null, h("dt", null, t), h("dd", null, v))))) : null,
     seccao("Contactos", botao("Adicionar contacto", () => formContacto(c, id), "btn--linha"),
       tabela([{ titulo: "Nome" }, { titulo: "Cargo" }, { titulo: "Email" }, { titulo: "Telefone" }],
         contactos.map((k) => ({ celulas: [
@@ -281,8 +290,9 @@ export function cliente(c, id) {
           k.email ? h("a", { href: `mailto:${k.email}` }, k.email) : "",
           k.telefone ? h("a", { href: `tel:${k.telefone.replace(/\s/g, "")}` }, k.telefone) : "",
         ] })), "Sem contactos.")),
-    seccao("Projetos", botao("Novo projeto", () => formProjeto(c, id), "btn--cheio"),
-      projetos.length ? null : h("p", { class: "vazio" }, "Sem projetos. Crie um para poder fazer propostas."),
+    h("section", { class: "grupo" },
+      h("header", { class: "grupo__topo" }, h("h2", null, "Projetos"), botao("Novo projeto", () => formProjeto(c, id), "btn--cheio")),
+      projetos.length ? null : painelVazio("Sem projetos. Crie um para poder fazer propostas."),
       projetos.map((p) => {
         const propostas = c.d.propostas.filter((x) => x.projeto_id === p.id);
         const pagamentos = c.d.pagamentos.filter((x) => x.projeto_id === p.id).sort(porVencimento);
@@ -290,13 +300,15 @@ export function cliente(c, id) {
         const aberto = c.estado.verPagamentos?.[p.id];
         // por omissão: o que está vencido ou a vencer e as próximas 3 parcelas; o resto fica a um clique
         const proximos = pagamentos.filter((x) => !x.recebido_em).slice(0, Math.max(3, pagamentos.filter((x) => !x.recebido_em && x.vence_em <= c.hoje).length));
-        return h("article", { class: "projeto" },
-          h("div", { class: "projeto__topo" },
+        const meta = [servicos.join(" · "), p.inicio && `desde ${dataPT(p.inicio)}`, p.fim && `até ${dataPT(p.fim)}`].filter(Boolean).join("  ·  ");
+        const detalhes = [meta && h("p", { class: "projeto__meta" }, meta), p.objetivo && h("p", null, h("b", null, "Objetivo: "), p.objetivo),
+          p.notas && h("p", { class: "projeto__meta" }, p.notas)].filter(Boolean);
+        return h("article", { class: "painel projeto" },
+          h("header", { class: "painel__topo" },
             h("h3", null, p.nome, " ", estadoTag(p.estado, PROJETO[p.estado])),
             botao("Editar projeto", () => formProjeto(c, id, p), "btn--texto")),
-          h("p", { class: "projeto__meta" }, [servicos.join(" · "), p.inicio && `desde ${dataPT(p.inicio)}`, p.fim && `até ${dataPT(p.fim)}`].filter(Boolean).join("  ·  ")),
-          p.objetivo && h("p", null, h("b", null, "Objetivo: "), p.objetivo),
-          p.notas && h("p", { class: "projeto__meta" }, p.notas),
+          detalhes.length ? h("div", { class: "painel__corpo projeto__detalhes" }, detalhes) : null,
+          sub("Propostas"),
           tabela([{ titulo: "Proposta" }, { titulo: "Estado" }, { titulo: "Próximo passo" }, { titulo: "Valor", num: true }],
             propostas.map((q) => ({ celulas: [
               botao(q.titulo, () => formProposta(c, q), "btn--texto btn--item"),
@@ -304,12 +316,14 @@ export function cliente(c, id) {
               [q.proximo_passo, q.proximo_contacto && ` (${dataPT(q.proximo_contacto)})`],
               valorTexto(q),
             ] })), "Sem propostas."),
-          pagamentos.length ? tabelaPagamentos(c, aberto ? pagamentos : proximos, "Tudo recebido.", false) : null,
-          h("div", { class: "projeto__acoes" },
+          pagamentos.length ? [
+            sub("Pagamentos", botao(aberto ? "Mostrar só os próximos" : `Ver todos (${pagamentos.length})`,
+              () => { c.estado.verPagamentos = { ...c.estado.verPagamentos, [p.id]: !aberto }; c.acoes.desenhar(); }, "btn--texto")),
+            tabelaPagamentos(c, aberto ? pagamentos : proximos, "Tudo recebido.", false),
+          ] : null,
+          h("footer", { class: "painel__rodape" },
             botao("Nova proposta", () => formProposta(c, null, p.id), "btn--linha"),
-            botao("Novo pagamento", () => formPagamento(c, null, p.id), "btn--linha"),
-            pagamentos.length ? botao(aberto ? "Mostrar só os próximos" : `Ver todos os pagamentos (${pagamentos.length})`,
-              () => { c.estado.verPagamentos = { ...c.estado.verPagamentos, [p.id]: !aberto }; c.acoes.desenhar(); }, "btn--texto") : null));
+            botao("Novo pagamento", () => formPagamento(c, null, p.id), "btn--linha")));
       })),
   ];
 }
@@ -322,8 +336,9 @@ export function propostas(c) {
     cabecalho("Propostas", botao("Nova proposta", novo, "btn--cheio")),
     Object.entries(PROPOSTA).map(([estado, nome]) => {
       const lista = c.d.propostas.filter((p) => p.estado === estado);
-      return seccao(nome, h("span", { class: "total" }, `${lista.length} · ${euros(L.soma(lista.map(L.valorProposta)))}`),
-        tabela([{ titulo: "Cliente" }, { titulo: "Proposta" }, { titulo: "Próximo passo" }, { titulo: "Contactar" }, { titulo: "Valor", num: true }, { titulo: "Mudar estado" }],
+      return seccao(nome, h("span", { class: "total" }, lista.length ? `${lista.length} · ${euros(L.soma(lista.map(L.valorProposta)))}` : "Nenhuma"),
+        tabela([{ titulo: "Cliente", largura: "17%" }, { titulo: "Proposta", largura: "18%" }, { titulo: "Próximo passo", largura: "17%" }, { titulo: "Contactar", largura: "10%" },
+          { titulo: "Valor", num: true, largura: "20%" }, { titulo: "Mudar estado", largura: "18%" }],
           lista.map((p) => ({ celulas: [
             ligacaoCliente(de(c.d, p.projeto_id).cliente),
             botao(p.titulo, () => formProposta(c, p), "btn--texto btn--item"),
@@ -332,7 +347,7 @@ export function propostas(c) {
             valorTexto(p),
             h("select", { "aria-label": `Estado de ${p.titulo}`, onchange: (e) => c.acoes.mudarEstado(p, e.target.value) },
               Object.entries(PROPOSTA).map(([v, t]) => h("option", { value: v, selected: v === p.estado }, t))),
-          ] })), "Nenhuma."));
+          ] })), ""));
     }),
     h("p", { class: "nota" }, "O total soma o valor único e a mensalidade vezes os meses (12 quando não tem fim)."),
   ];
@@ -346,20 +361,25 @@ export function pagamentos(c) {
   const lista = c.d.pagamentos
     .filter((p) => (atraso ? L.estadoPagamento(p, c.hoje) === "atraso" : p.vence_em.startsWith(mes) || p.recebido_em?.startsWith(mes)))
     .sort(porVencimento);
+  const pendentes = lista.filter((p) => !p.recebido_em);
+  const porReceber = L.soma(pendentes.map((p) => p.valor));
+  const nPorReceber = pendentes.length;
   const mudar = (n) => { c.estado.mes = L.somaMeses(`${mes}-01`, n).slice(0, 7); c.estado.soAtraso = false; c.acoes.desenhar(); };
   const novo = () => (c.d.projetos.length ? formPagamento(c) : c.acoes.avisar("Crie primeiro um cliente e um projeto."));
   return [
     cabecalho("Pagamentos", botao("Novo pagamento", novo, "btn--cheio")),
-    h("div", { class: "filtros" },
-      h("div", { class: "mes" },
-        botao("←", () => mudar(-1), "btn--linha"),
-        h("strong", null, `${MESES[Number(mes.slice(5)) - 1]} ${mes.slice(0, 4)}`),
-        botao("→", () => mudar(1), "btn--linha")),
-      botao(atraso ? "Voltar ao mês" : "Ver só em atraso", () => { c.estado.soAtraso = !atraso; c.acoes.desenhar(); }, "btn--linha")),
-    h("p", { class: "totais" },
-      h("span", null, "Recebido ", h("b", null, euros(atraso ? 0 : L.recebidoEm(c.d.pagamentos, mes)))),
-      h("span", null, atraso ? "Em atraso " : "Por receber ", h("b", null, euros(L.soma(lista.filter((p) => !p.recebido_em).map((p) => p.valor)))))),
-    tabelaPagamentos(c, lista, atraso ? "Nada em atraso." : "Sem pagamentos neste mês."),
+    h("section", { class: "painel" },
+      h("div", { class: "painel__barra" },
+        h("div", { class: "mes" },
+          botao("←", () => mudar(-1), "btn--linha"),
+          h("strong", null, `${MESES[Number(mes.slice(5)) - 1]} ${mes.slice(0, 4)}`),
+          botao("→", () => mudar(1), "btn--linha")),
+        h("span", { class: "folga" }),
+        botao(atraso ? "Voltar ao mês" : "Ver só em atraso", () => { c.estado.soAtraso = !atraso; c.acoes.desenhar(); }, "btn--linha")),
+      h("div", { class: `numeros ${atraso ? "numeros--1" : "numeros--2"}` },
+        atraso ? null : numero("Recebido", euros(L.recebidoEm(c.d.pagamentos, mes)), "neste mês, sem IVA"),
+        numero(atraso ? "Em atraso" : "Por receber", euros(porReceber), nPorReceber === 1 ? "1 pagamento, sem IVA" : `${nPorReceber} pagamentos, sem IVA`, atraso && porReceber > 0 ? "numero--alerta" : "")),
+      tabelaPagamentos(c, lista, atraso ? "Nada em atraso." : "Sem pagamentos neste mês.")),
   ];
 }
 
@@ -372,17 +392,18 @@ export function metas(c) {
     type: "number", min: 0, step: "0.01", "aria-label": `Meta: ${rotulo}`, value: L.metaDe(c.d.metas, ano, mes) || "", placeholder: "Sem meta",
     onchange: (e) => c.acoes.guardarMeta({ ano, mes, valor: Number(e.target.value || 0) }),
   });
-  const linha = (rotulo, mes, recebido) => {
+  const linha = (rotulo, mes, recebido, classe = "") => {
     const meta = L.metaDe(c.d.metas, ano, mes);
-    return { celulas: [h("b", null, rotulo), campo(mes, rotulo), euros(recebido), meta ? `${Math.round((recebido / meta) * 100)}%` : "", barra(recebido, meta)] };
+    return { classe, celulas: [h("b", null, rotulo), campo(mes, rotulo), euros(recebido), meta ? `${Math.round((recebido / meta) * 100)}%` : "", barra(recebido, meta)] };
   };
   const somaMensais = L.soma(MESES.map((_, i) => L.metaDe(c.d.metas, ano, i + 1)));
   return [
     cabecalho("Metas", h("div", { class: "mes" }, botao("←", () => mudar(-1), "btn--linha"), h("strong", null, ano), botao("→", () => mudar(1), "btn--linha"))),
-    tabela([{ titulo: "Período" }, { titulo: "Meta (€, sem IVA)" }, { titulo: "Recebido", num: true }, { titulo: "Cumprido", num: true }, { titulo: "Progresso" }],
-      [linha(`Ano de ${ano}`, 0, L.recebidoEm(c.d.pagamentos, String(ano))),
-        ...MESES.map((nome, i) => linha(nome, i + 1, L.recebidoEm(c.d.pagamentos, `${ano}-${String(i + 1).padStart(2, "0")}`)))], ""),
-    h("p", { class: "nota" }, `As metas dos meses somam ${euros(somaMensais)}. Conta o que foi recebido, pela data de recebimento.`),
+    h("section", { class: "painel" },
+      tabela([{ titulo: "Período" }, { titulo: "Meta (€, sem IVA)" }, { titulo: "Recebido", num: true }, { titulo: "Cumprido", num: true }, { titulo: "Progresso" }],
+        [linha(`Ano de ${ano}`, 0, L.recebidoEm(c.d.pagamentos, String(ano)), "linha--total"),
+          ...MESES.map((nome, i) => linha(nome, i + 1, L.recebidoEm(c.d.pagamentos, `${ano}-${String(i + 1).padStart(2, "0")}`)))], ""),
+      h("p", { class: "painel__rodape nota" }, `As metas dos meses somam ${euros(somaMensais)}. Conta o que foi recebido, pela data de recebimento.`)),
   ];
 }
 
@@ -435,10 +456,10 @@ export function definicoes(c) {
           c.d.projetos.filter((p) => p.servicos.includes(s.id)).length,
         ] })), "Sem serviços.")),
     seccao("Cópia de segurança", null,
-      h("p", { class: "nota" }, "Ficheiros CSV que abrem no Excel ou no Numbers. Contêm dados pessoais: guarde-os num local seguro."),
-      h("div", { class: "projeto__acoes" }, Object.keys(EXPORTAR).map((n) => botao(`Exportar ${n}`, () => exportar(c, n), "btn--linha")))),
+      h("p", { class: "painel__corpo nota" }, "Ficheiros CSV que abrem no Excel ou no Numbers. Contêm dados pessoais: guarde-os num local seguro."),
+      h("div", { class: "painel__rodape" }, Object.keys(EXPORTAR).map((n) => botao(`Exportar ${n}`, () => exportar(c, n), "btn--linha")))),
     seccao("Admins", null,
-      h("p", null, c.d.admins.map((a) => a.nome || "Sem nome").join(", ")),
-      h("p", { class: "nota" }, "Juntam-se e retiram-se no Supabase (ver o README).")),
+      h("p", { class: "painel__corpo" }, c.d.admins.map((a) => a.nome || "Sem nome").join(", ")),
+      h("p", { class: "painel__rodape nota" }, "Juntam-se e retiram-se no Supabase (ver o README).")),
   ];
 }

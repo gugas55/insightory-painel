@@ -124,7 +124,7 @@ function desenhar() {
       h("nav", { "aria-label": "Secções" }, Object.entries(ECRAS).map(([k, t]) =>
         h("a", { href: `#/${k}`, "aria-current": k === nome ? "page" : null }, t))),
       h("div", { class: "sessao" }, h("span", null, DEMO ? "Demonstração" : quem), botao("Sair", sair, "btn--texto"))),
-    DEMO ? h("p", { class: "faixa" }, "Modo de demonstração: dados inventados, nada é guardado.") : null,
+    ...(DEMO ? [h("p", { class: "faixa" }, "Modo de demonstração: dados inventados, nada é guardado.")] : []),
     principal);
   document.title = `${ECRAS[nome]} · Painel`;
 }

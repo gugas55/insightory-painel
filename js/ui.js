@@ -15,15 +15,23 @@ export function h(tag, props, ...filhos) {
 
 const formatoEuros = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR", useGrouping: "always" });
 export const euros = (v) => formatoEuros.format(Number(v || 0));
+const formatoEurosCurto = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR", useGrouping: "always", maximumFractionDigits: 0 });
+export const eurosCurto = (v) => formatoEurosCurto.format(Number(v || 0));
 export const dataPT = (iso) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "");
 export const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 
 export const botao = (texto, onclick, classe = "") => h("button", { type: "button", class: `btn ${classe}`.trim(), onclick }, texto);
 
+/** Colunas: {titulo, num, largura}. Com `largura` em todas, as colunas ficam alinhadas entre tabelas irmãs. */
 export function tabela(colunas, linhas, vazio) {
-  if (!linhas.length) return h("p", { class: "vazio" }, vazio);
-  return h("table", { class: "tabela" },
-    h("thead", null, h("tr", null, colunas.map((c) => h("th", { class: c.num ? "num" : "" }, c.titulo)))),
+  if (!linhas.length) return vazio ? h("p", { class: "vazio" }, vazio) : null;
+  const fixa = colunas.every((c) => c.largura);
+  return h("table", { class: fixa ? "tabela tabela--fixa" : "tabela" },
+    h("thead", null, h("tr", null, colunas.map((c) => {
+      const th = h("th", { class: c.num ? "num" : "" }, c.titulo);
+      if (c.largura) th.style.width = c.largura;
+      return th;
+    }))),
     h("tbody", null, linhas.map((l) =>
       h("tr", { class: l.classe || "" }, l.celulas.map((valor, i) =>
         h("td", { class: colunas[i].num ? "num" : "", "data-r": colunas[i].titulo }, valor))))));
