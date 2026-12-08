@@ -10,7 +10,7 @@ const porNome = (a, b) => a.nome.localeCompare(b.nome, "pt");
 const porVencimento = (a, b) => a.vence_em.localeCompare(b.vence_em);
 const achar = (lista, id) => lista.find((x) => x.id === id);
 const estadoTag = (chave, texto) => h("span", { class: `estado estado--${chave}` }, texto);
-const ligacaoCliente = (cliente) => (cliente ? h("a", { href: `#/clientes/${cliente.id}` }, cliente.nome) : "");
+const ligacaoCliente = (cliente) => (cliente ? h("a", { href: `/clientes/${cliente.id}` }, cliente.nome) : "");
 
 function de(d, projetoId) {
   const projeto = achar(d.projetos, projetoId);
@@ -47,7 +47,7 @@ export function formCliente(c, cliente) {
         ? c.acoes.guardar("clientes", dados, cliente.id)
         : c.acoes.novoCliente(dados, contacto_nome && { nome: contacto_nome, email: contacto_email, telefone: contacto_telefone, principal: true }),
     apagar: cliente && (() => c.acoes.apagar("clientes", cliente.id,
-      `Apagar ${cliente.nome}? Apaga também os contactos, projetos, propostas, pagamentos e faturas, incluindo os já recebidos. Não há como recuperar.`, "#/clientes")),
+      `Apagar ${cliente.nome}? Apaga também os contactos, projetos, propostas, pagamentos e faturas, incluindo os já recebidos. Não há como recuperar.`, "/clientes")),
   });
 }
 
@@ -136,22 +136,23 @@ function formPagamento(c, pagamento, projetoId) {
 
 /* ---------- blocos partilhados ---------- */
 
-/** Anexar, abrir ou remover a fatura de um pagamento. Um recebido sem fatura pede-a em tinta cheia. */
-function celulaFatura(c, p) {
+/** Anexar, abrir ou remover a fatura de um pagamento ou custo. Um recebido, ou um custo, sem fatura pede-a em tinta cheia. */
+export function celulaFatura(c, p, deTabela = "pagamentos") {
   const escolher = h("input", {
     type: "file", accept: "application/pdf,image/png,image/jpeg", hidden: true, "aria-label": `Anexar fatura a ${p.descricao}`,
     onchange: (e) => {
       const ficheiro = e.target.files[0];
       e.target.value = "";
-      if (ficheiro) c.acoes.anexarFatura(p, ficheiro);
+      if (ficheiro) c.acoes.anexarFatura(deTabela, p, ficheiro);
     },
   });
   if (!p.fatura_ficheiro) {
-    return h("span", { class: `fatura${p.recebido_em ? " fatura--falta" : ""}` }, escolher, botao("Anexar fatura", () => escolher.click(), "btn--texto fatura__anexar"));
+    const falta = deTabela === "custos" || p.recebido_em;
+    return h("span", { class: `fatura${falta ? " fatura--falta" : ""}` }, escolher, botao("Anexar fatura", () => escolher.click(), "btn--texto fatura__anexar"));
   }
   return h("span", { class: "fatura" },
     botao(p.fatura_nome || "Fatura", () => c.acoes.abrirFatura(p), "btn--texto btn--item fatura__abrir"),
-    botao("Remover", () => c.acoes.removerFatura(p), "btn--texto fatura__remover"));
+    botao("Remover", () => c.acoes.removerFatura(deTabela, p), "btn--texto fatura__remover"));
 }
 
 function tabelaPagamentos(c, lista, vazio, comCliente = true) {
@@ -176,13 +177,13 @@ function tabelaPagamentos(c, lista, vazio, comCliente = true) {
   }), vazio);
 }
 
-const cabecalho = (titulo, ...acoes) => h("header", { class: "topo" }, h("h1", null, titulo), h("div", { class: "topo__acoes" }, acoes));
+export const cabecalho = (titulo, ...acoes) => h("header", { class: "topo" }, h("h1", null, titulo), h("div", { class: "topo__acoes" }, acoes));
 /** Painel: cabeçalho com título e ação, depois o conteúdo encostado às bordas. */
 const seccao = (titulo, acao, ...conteudo) => h("section", { class: "painel" }, h("header", { class: "painel__topo" }, h("h2", null, titulo), acao), ...conteudo);
 /** Faixa de subtítulo dentro de um painel que tem mais do que uma tabela. */
 const sub = (titulo, acao) => h("div", { class: "painel__sub" }, h("h4", null, titulo), acao);
 const painelVazio = (texto) => h("div", { class: "painel" }, h("p", { class: "vazio" }, texto));
-const numero = (rotulo, valor, nota, classe = "") =>
+export const numero = (rotulo, valor, nota, classe = "") =>
   h("div", { class: `numero ${classe}`.trim() }, h("span", null, rotulo), h("strong", null, valor), h("small", null, nota));
 
 /* ---------- Início ---------- */
@@ -227,9 +228,9 @@ export function inicio(c) {
         numero("Propostas em aberto", euros(r.valorAberto), r.nAbertas === 1 ? "1 proposta" : `${r.nAbertas} propostas`),
         numero("Mensalidades ativas", euros(r.mensal), "por mês, sem IVA"))),
     seccao("Recebido nos últimos 12 meses", h("span", { class: "total" }, `${euros(total12)} no total`), grafico),
-    seccao("A cobrar", h("a", { href: "#/pagamentos" }, "Todos os pagamentos"),
+    seccao("A cobrar", h("a", { href: "/pagamentos" }, "Todos os pagamentos"),
       tabelaPagamentos(c, cobrar, "Nada em atraso nem a vencer nos próximos 30 dias.")),
-    seccao("A seguir", h("a", { href: "#/propostas" }, "Todas as propostas"),
+    seccao("A seguir", h("a", { href: "/propostas" }, "Todas as propostas"),
       tabela([{ titulo: "Cliente" }, { titulo: "Proposta" }, { titulo: "Próximo passo" }, { titulo: "Contactar" }, { titulo: "Valor", num: true }],
         seguir.map((p) => ({ celulas: [
           ligacaoCliente(de(c.d, p.projeto_id).cliente),
@@ -264,7 +265,7 @@ export function clientes(c) {
         const principal = contactos.find((k) => k.principal) || contactos[0];
         const atraso = L.soma(pagos.filter((p) => L.estadoPagamento(p, c.hoje) === "atraso").map((p) => p.valor));
         return { celulas: [
-          h("a", { href: `#/clientes/${cl.id}`, class: "forte" }, cl.nome),
+          h("a", { href: `/clientes/${cl.id}`, class: "forte" }, cl.nome),
           estadoTag(cl.estado, CLIENTE[cl.estado]),
           principal ? [principal.nome, principal.telefone && ` · ${principal.telefone}`] : "",
           projetos.length,
@@ -290,14 +291,14 @@ export function clientes(c) {
 
 export function cliente(c, id) {
   const cl = achar(c.d.clientes, id);
-  if (!cl) return [cabecalho("Cliente não encontrado"), h("p", null, h("a", { href: "#/clientes" }, "Voltar aos clientes"))];
+  if (!cl) return [cabecalho("Cliente não encontrado"), h("p", null, h("a", { href: "/clientes" }, "Voltar aos clientes"))];
   const contactos = c.d.contactos.filter((k) => k.cliente_id === id).sort((a, b) => b.principal - a.principal);
   const projetos = c.d.projetos.filter((p) => p.cliente_id === id);
   const ficha = [["NIF", cl.nif], ["Origem", cl.origem], ["Website", /^https?:\/\//i.test(cl.website || "") ? h("a", { href: cl.website, target: "_blank", rel: "noopener noreferrer" }, cl.website) : cl.website],
     ["Objetivo", cl.objetivo], ["Notas", cl.notas]].filter(([, v]) => v);
 
   return [
-    h("p", { class: "voltar" }, h("a", { href: "#/clientes" }, "← Clientes")),
+    h("p", { class: "voltar" }, h("a", { href: "/clientes" }, "← Clientes")),
     cabecalho([cl.nome, " ", estadoTag(cl.estado, CLIENTE[cl.estado])], botao("Editar cliente", () => formCliente(c, cl))),
     ficha.length ? h("section", { class: "painel" }, h("dl", { class: "ficha painel__corpo" }, ficha.map(([t, v]) => h("div", null, h("dt", null, t), h("dd", null, v))))) : null,
     seccao("Contactos", botao("Adicionar contacto", () => formContacto(c, id), "btn--linha"),
@@ -355,7 +356,7 @@ export function propostas(c) {
     Object.entries(PROPOSTA).map(([estado, nome]) => {
       const lista = c.d.propostas.filter((p) => p.estado === estado);
       return seccao(nome, h("span", { class: "total" }, lista.length ? `${lista.length} · ${euros(L.soma(lista.map(L.valorProposta)))}` : "Nenhuma"),
-        tabela([{ titulo: "Cliente", largura: "17%" }, { titulo: "Proposta", largura: "18%" }, { titulo: "Próximo passo", largura: "17%" }, { titulo: "Contactar", largura: "10%" },
+        tabela([{ titulo: "Cliente", largura: "16%" }, { titulo: "Proposta", largura: "18%" }, { titulo: "Próximo passo", largura: "17%" }, { titulo: "Contactar", largura: "11%" },
           { titulo: "Valor", num: true, largura: "20%" }, { titulo: "Mudar estado", largura: "18%" }],
           lista.map((p) => ({ celulas: [
             ligacaoCliente(de(c.d, p.projeto_id).cliente),
@@ -433,6 +434,7 @@ const EXPORTAR = {
   projetos: ["cliente", "nome", "estado", "inicio", "fim", "servicos", "objetivo", "notas"],
   propostas: ["cliente", "projeto", "titulo", "estado", "valor_unico", "prestacoes", "valor_mensal", "meses", "iva", "enviada_em", "decidida_em", "proximo_passo", "proximo_contacto", "notas"],
   pagamentos: ["cliente", "projeto", "descricao", "valor", "iva", "vence_em", "recebido_em", "fatura_nome"],
+  custos: ["cliente", "projeto", "descricao", "categoria", "fornecedor", "valor", "iva", "data", "fatura_nome", "notas"],
 };
 
 function exportar(c, nome) {

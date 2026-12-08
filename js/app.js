@@ -3,8 +3,20 @@ import * as L from "./logic.js";
 import { criarStore, DEMO } from "./store.js";
 import { h, aviso, confirmar, botao } from "./ui.js";
 import * as V from "./views.js";
+import { custos } from "./custos.js";
+import { analise } from "./analise.js";
+import { esconderDica } from "./graficos.js";
 
-const ECRAS = { inicio: "Início", clientes: "Clientes", propostas: "Propostas", pagamentos: "Pagamentos", metas: "Metas", definicoes: "Definições" };
+const ECRAS = { inicio: "Início", clientes: "Clientes", propostas: "Propostas", pagamentos: "Pagamentos", custos: "Custos", analise: "Análise", metas: "Metas", definicoes: "Definições" };
+const VISTAS = { ...V, custos, analise };
+const caminho = (ecra) => (ecra === "inicio" ? "/" : `/${ecra}`);
+
+/** Muda de página sem recarregar; o "?demo" acompanha. */
+function ir(para) {
+  if (para !== location.pathname) history.pushState(null, "", para + location.search);
+  desenhar();
+  window.scrollTo(0, 0);
+}
 const raiz = document.getElementById("app");
 const store = criarStore();
 const estado = {};
@@ -45,8 +57,9 @@ const MAX_FATURA = 10 * 1024 * 1024;
 /** Por receber e sem fatura: o que se pode refazer ou apagar sem perder nada que já foi emitido. */
 const porReceberDe = (propostaId) => dados.pagamentos.filter((p) => p.proposta_id === propostaId && !p.recebido_em && !p.fatura_ficheiro);
 
-/** Caminhos das faturas que desaparecem junto com o que se apaga (pagamento, projeto ou cliente). */
+/** Caminhos das faturas que desaparecem junto com o que se apaga (pagamento, custo, projeto ou cliente). */
 function faturasDe(tabela, id) {
+  if (tabela === "custos") return dados.custos.filter((x) => x.id === id && x.fatura_ficheiro).map((x) => x.fatura_ficheiro);
   const projetos = tabela === "clientes" ? dados.projetos.filter((p) => p.cliente_id === id).map((p) => p.id) : tabela === "projetos" ? [id] : [];
   const pagamentos = tabela === "pagamentos" ? dados.pagamentos.filter((p) => p.id === id) : dados.pagamentos.filter((p) => projetos.includes(p.projeto_id));
   return pagamentos.map((p) => p.fatura_ficheiro).filter(Boolean);
@@ -95,13 +108,13 @@ const acoes = {
       novo = await store.inserir("clientes", valores);
       if (contacto) await store.inserir("contactos", { ...contacto, cliente_id: novo.id });
     }, "Cliente criado");
-    location.hash = `#/clientes/${novo.id}`;
+    ir(`/clientes/${novo.id}`);
   },
   async apagar(tabela, id, pergunta, depois) {
     if (!(await confirmar(pergunta))) return false;
     const faturas = faturasDe(tabela, id);
     await comAviso(alterar(async () => {
-      if (depois) location.hash = depois;
+      if (depois) history.replaceState(null, "", depois + location.search);
       await store.apagar(tabela, id);
       await limparFaturas(faturas);
     }, "Apagado"));
@@ -123,14 +136,14 @@ const acoes = {
   },
   receber: (pagamento, data) => comAviso(alterar(() => store.atualizar("pagamentos", pagamento.id, { recebido_em: data }), data ? "Marcado como recebido" : "Voltou a por receber")),
   guardarMeta: (meta) => comAviso(alterar(() => store.guardarMeta(meta))),
-  anexarFatura: (pagamento, ficheiro) => comAviso((async () => {
+  anexarFatura: (tabela, item, ficheiro) => comAviso((async () => {
     if (!TIPOS_FATURA.includes(ficheiro.type)) throw new Error("A fatura tem de ser PDF, PNG ou JPG.");
     if (ficheiro.size > MAX_FATURA) throw new Error("A fatura passa dos 10 MB.");
-    await alterar(() => store.anexarFatura(pagamento, ficheiro), "Fatura guardada");
+    await alterar(() => store.anexarFatura(tabela, item, ficheiro), "Fatura guardada");
   })()),
-  async removerFatura(pagamento) {
-    if (!(await confirmar(`Remover a fatura de "${pagamento.descricao}"? O ficheiro é apagado.`, "Remover"))) return;
-    await comAviso(alterar(() => store.removerFatura(pagamento), "Fatura removida"));
+  async removerFatura(tabela, item) {
+    if (!(await confirmar(`Remover a fatura de "${item.descricao}"? O ficheiro é apagado.`, "Remover"))) return;
+    await comAviso(alterar(() => store.removerFatura(tabela, item), "Fatura removida"));
   },
   /** A janela abre já, no clique, para o navegador não a bloquear; a ligação (privada, temporária) chega depois. */
   async abrirFatura(pagamento) {
@@ -148,19 +161,24 @@ const acoes = {
 
 function desenhar() {
   if (!dados) return;
-  const [ecra = "inicio", id] = location.hash.replace(/^#\/?/, "").split("/");
+  const [ecra, id] = location.pathname.split("/").filter(Boolean);
   const nome = ECRAS[ecra] ? ecra : "inicio";
   const c = contexto();
-  const conteudo = nome === "clientes" && id ? V.cliente(c, id) : V[nome](c);
+  esconderDica();
+  const conteudo = nome === "clientes" && id ? V.cliente(c, id) : VISTAS[nome](c);
   const principal = h("main", { class: "conteudo", id: "conteudo" }, conteudo);
   raiz.replaceChildren(
     h("header", { class: "barra-topo" },
-      h("a", { href: "#/inicio", class: "marca" }, h("img", { src: "logo-white.png", alt: "Insightory.Lab" })),
+      h("a", { href: "/", class: "marca" }, h("img", { src: "/logo-white.png", alt: "Insightory.Lab" })),
       h("nav", { "aria-label": "Secções" }, Object.entries(ECRAS).map(([k, t]) =>
-        h("a", { href: `#/${k}`, "aria-current": k === nome ? "page" : null }, t))),
+        h("a", { href: caminho(k), "aria-current": k === nome ? "page" : null }, t))),
       h("div", { class: "sessao" }, h("span", null, DEMO ? "Demonstração" : quem), botao("Sair", sair, "btn--texto"))),
     ...(DEMO ? [h("p", { class: "faixa" }, "Modo de demonstração: dados inventados, nada é guardado.")] : []),
     principal);
+  // no telemóvel o menu desliza: a página atual fica à vista
+  const menu = raiz.querySelector("nav");
+  const atual = menu.querySelector("[aria-current]");
+  menu.scrollLeft = atual.offsetLeft - menu.offsetLeft - (menu.clientWidth - atual.offsetWidth) / 2;
   document.title = `${ECRAS[nome]} · Painel`;
 }
 
@@ -195,10 +213,22 @@ function ecraEntrada(erroInicial = "") {
   document.title = "Painel";
 }
 
-window.addEventListener("hashchange", () => {
+// as ligações internas mudam de página sem recarregar; as outras (ficheiros, email, telefone) seguem o normal
+document.addEventListener("click", (e) => {
+  const ligacao = e.target.closest?.("a[href^='/']");
+  if (!ligacao || ligacao.target || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  ir(ligacao.getAttribute("href"));
+});
+window.addEventListener("popstate", () => {
   desenhar();
   window.scrollTo(0, 0);
 });
+// endereços antigos, com "#/", passam para os novos
+if (location.hash.startsWith("#/")) {
+  const antigo = location.hash.slice(1);
+  history.replaceState(null, "", (antigo === "/inicio" ? "/" : antigo) + location.search);
+}
 
 (async () => {
   if (!store) return ecraEntrada();

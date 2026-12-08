@@ -36,6 +36,8 @@ run -f sql/painel.sql
 run -f sql/painel.sql # tem de poder correr duas vezes
 run -f sql/faturas.sql
 run -f sql/faturas.sql # idem
+run -f sql/custos.sql
+run -f sql/custos.sql # idem
 
 run <<'SQL'
 create function pg_temp.espera_erro(comando text, que text) returns void language plpgsql as $$
@@ -111,5 +113,36 @@ select pg_temp.espera_erro($c$insert into storage.objects (bucket_id, name) valu
 select pg_temp.confirma((select count(*) = 0 from storage.objects), 'anónimo não vê faturas');
 reset role;
 select pg_temp.confirma((select count(*) = 1 and min(name) = 'pagamento/1-fatura.pdf' from storage.objects), 'fatura intacta');
+SQL
+# custos: só admins, e não desaparecem com o cliente
+run <<'SQL'
+create function pg_temp.espera_erro(comando text, que text) returns void language plpgsql as $$
+begin
+  begin execute comando; exception when others then return; end;
+  raise exception 'FALHOU: % foi permitido', que;
+end $$;
+create function pg_temp.confirma(condicao boolean, que text) returns void language plpgsql as $$
+begin
+  if condicao is not true then raise exception 'FALHOU: %', que; end if;
+end $$;
+grant execute on function pg_temp.espera_erro(text, text), pg_temp.confirma(boolean, text) to anon, authenticated;
+
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into painel_clientes (id, nome) values ('00000000-0000-0000-0000-0000000000c2', 'Cliente com custos');
+insert into painel_custos (descricao, categoria, valor, data, cliente_id) values ('Anúncios', 'marketing', 50, '2026-12-01', '00000000-0000-0000-0000-0000000000c2');
+select pg_temp.espera_erro($c$insert into painel_custos (descricao, categoria, valor, data) values ('x', 'inventada', 1, '2026-12-01')$c$, 'categoria desconhecida');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.confirma((select count(*) = 0 from painel_custos), 'intruso não vê custos');
+select pg_temp.espera_erro($c$insert into painel_custos (descricao, valor, data) values ('x', 1, '2026-12-01')$c$, 'intruso inserir custo');
+update painel_custos set valor = 0;
+delete from painel_custos;
+set role anon;
+set request.jwt.claim.sub = '';
+select pg_temp.espera_erro('select * from painel_custos', 'anónimo ler custos');
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+delete from painel_clientes where id = '00000000-0000-0000-0000-0000000000c2';
+select pg_temp.confirma((select count(*) = 1 and min(valor) = 50 and count(cliente_id) = 0 from painel_custos), 'o custo fica, sem cliente');
 SQL
 echo "RLS: todos os testes passaram"

@@ -1,4 +1,5 @@
 // Peças de interface. Todo o texto entra como texto (nunca como HTML), por isso os dados não executam nada.
+import { hojeISO, somaDias, somaMeses, textoParaISO, isoParaTexto, semanasDoMes } from "./logic.js";
 
 export function h(tag, props, ...filhos) {
   const el = document.createElement(tag);
@@ -68,8 +69,133 @@ export function confirmar(texto, acao = "Apagar") {
   });
 }
 
+const DIAS_SEMANA = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+const PASSO_TECLA = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+const FORMATO_DATA = "escreva a data como dd/mm/aaaa.";
+
+/** Campo de data: escreve-se dd/mm/aaaa ou escolhe-se no calendário. */
+function campoData(id, valor, obrigatorio) {
+  const input = h("input", {
+    id, type: "text", value: isoParaTexto(valor), required: obrigatorio, placeholder: "dd/mm/aaaa", autocomplete: "off",
+    // num ecrã de toque o teclado taparia o calendário
+    inputMode: matchMedia("(pointer: coarse)").matches ? "none" : "numeric", "aria-haspopup": "dialog",
+  });
+  const abridor = h("button", { type: "button", class: "data__abrir", "aria-label": "Abrir calendário" });
+  const calendario = h("div", { class: "cal", popover: "auto", role: "dialog", "aria-label": "Escolher data" });
+  const caixa = h("div", { class: "data" }, input, abridor, calendario);
+  const aberto = () => calendario.matches(":popover-open");
+  let dia; // o dia que tem o foco no calendário
+
+  const validar = () => input.setCustomValidity(input.value.trim() && !textoParaISO(input.value) ? `Data inválida: ${FORMATO_DATA}` : "");
+  const focarDia = () => calendario.querySelector('[tabindex="0"]')?.focus();
+  const escolher = (iso) => {
+    input.value = isoParaTexto(iso);
+    validar();
+    calendario.hidePopover();
+    input.focus();
+  };
+
+  const desenhar = () => {
+    const [ano, mes] = dia.split("-").map(Number);
+    const escolhido = textoParaISO(input.value);
+    const hoje = hojeISO();
+    const nav = (sinal, rotulo, meses) => h("button", {
+      type: "button", class: "cal__nav", "aria-label": rotulo,
+      onclick: () => {
+        dia = somaMeses(dia, meses);
+        desenhar();
+        calendario.querySelector(`[aria-label="${rotulo}"]`).focus();
+      },
+    }, sinal);
+    calendario.replaceChildren(
+      h("div", { class: "cal__topo" },
+        nav("«", "Ano anterior", -12), nav("‹", "Mês anterior", -1),
+        h("strong", { "aria-live": "polite" }, `${MESES[mes - 1]} ${ano}`),
+        nav("›", "Mês seguinte", 1), nav("»", "Ano seguinte", 12)),
+      h("div", { class: "cal__grelha" },
+        DIAS_SEMANA.map((nome) => h("span", null, nome)),
+        semanasDoMes(ano, mes).map((d) => h("button", {
+          type: "button", class: `cal__dia${d.doMes ? "" : " cal__dia--fora"}`, "data-iso": d.iso, tabIndex: d.iso === dia ? 0 : -1,
+          "aria-label": `${d.dia} de ${MESES[Number(d.iso.slice(5, 7)) - 1].toLowerCase()} de ${d.iso.slice(0, 4)}`,
+          "aria-pressed": String(d.iso === escolhido), "aria-current": d.iso === hoje ? "date" : null,
+          onclick: () => escolher(d.iso),
+        }, d.dia))),
+      h("div", { class: "cal__rodape" },
+        botao("Hoje", () => escolher(hoje), "btn--texto"),
+        !obrigatorio && botao("Limpar", () => escolher(""), "btn--texto")));
+  };
+
+  // por baixo do campo; por cima quando não couber
+  const posicionar = () => {
+    const campo = input.getBoundingClientRect();
+    const { offsetWidth: largura, offsetHeight: altura } = calendario;
+    const porBaixo = campo.bottom + 6;
+    calendario.style.left = `${Math.max(8, Math.min(campo.left, innerWidth - largura - 8))}px`;
+    calendario.style.top = `${porBaixo + altura <= innerHeight - 8 ? porBaixo : Math.max(8, campo.top - altura - 6)}px`;
+  };
+  const abrir = () => {
+    if (!aberto()) {
+      dia = textoParaISO(input.value) || hojeISO();
+      desenhar();
+      calendario.showPopover();
+    }
+    posicionar();
+  };
+
+  // o Esc fecha só o calendário, esteja o foco onde estiver: sem isto o navegador fecha também o formulário
+  const fecharComEsc = (e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    calendario.hidePopover();
+    input.focus();
+  };
+  calendario.addEventListener("toggle", (e) => {
+    const ligar = e.newState === "open" ? addEventListener : removeEventListener;
+    ligar("keydown", fecharComEsc, true);
+    ligar("scroll", posicionar, true);
+    ligar("resize", posicionar);
+  });
+  calendario.addEventListener("keydown", (e) => {
+    if (!e.target.classList.contains("cal__dia")) return;
+    if (e.key in PASSO_TECLA) dia = somaDias(e.target.dataset.iso, PASSO_TECLA[e.key]);
+    else if (e.key === "PageUp" || e.key === "PageDown") dia = somaMeses(e.target.dataset.iso, e.key === "PageUp" ? -1 : 1);
+    else return;
+    e.preventDefault();
+    desenhar();
+    focarDia();
+  });
+  input.addEventListener("click", abrir);
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown") return;
+    e.preventDefault();
+    abrir();
+    focarDia();
+  });
+  input.addEventListener("input", () => {
+    validar();
+    const iso = textoParaISO(input.value);
+    if (iso && aberto()) {
+      dia = iso;
+      desenhar();
+    }
+  });
+  input.addEventListener("blur", () => {
+    const iso = textoParaISO(input.value);
+    if (iso) input.value = isoParaTexto(iso);
+  });
+  abridor.addEventListener("click", () => {
+    abrir();
+    focarDia();
+  });
+  caixa.addEventListener("focusout", (e) => {
+    if (aberto() && e.relatedTarget && !caixa.contains(e.relatedTarget)) calendario.hidePopover();
+  });
+  return caixa;
+}
+
 function controlo(c, valor) {
   const id = `f-${c.nome}`;
+  if (c.tipo === "date") return campoData(id, valor, c.obrigatorio);
   if (c.tipo === "select") {
     const opcoes = c.opcoes.map(([v, t]) => h("option", { value: v, selected: String(v) === String(valor ?? c.opcoes[0]?.[0]) }, t));
     return h("select", { id, required: c.obrigatorio }, opcoes);
@@ -90,6 +216,12 @@ function controlo(c, valor) {
 function ler(c, el) {
   if (c.tipo === "checkbox") return el.checked;
   if (c.tipo === "checks") return [...el.querySelectorAll("input:checked")].map((i) => i.value);
+  if (c.tipo === "date") {
+    const escrito = el.querySelector("input").value.trim();
+    const iso = textoParaISO(escrito);
+    if (escrito && !iso) throw new Error(`${c.rotulo}: ${FORMATO_DATA}`);
+    return iso;
+  }
   const texto = el.value.trim();
   if (c.tipo === "number") return texto === "" ? (c.vazio === undefined ? 0 : c.vazio) : Number(texto);
   return texto === "" ? null : texto;

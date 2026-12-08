@@ -13,6 +13,38 @@ test("somaMeses encosta ao fim do mês quando o dia não existe", () => {
   assert.equal(L.somaMeses("2026-11-15", 3), "2027-02-15");
 });
 
+test("textoParaISO lê datas escritas à portuguesa e recusa as que não existem", () => {
+  assert.equal(L.textoParaISO("07/12/2026"), "2026-12-07");
+  assert.equal(L.textoParaISO("7/1/2027"), "2027-01-07");
+  assert.equal(L.textoParaISO("07-12-26"), "2026-12-07");
+  assert.equal(L.textoParaISO("07.12.2026"), "2026-12-07");
+  assert.equal(L.textoParaISO("07122026"), "2026-12-07");
+  assert.equal(L.textoParaISO("29/02/2028"), "2028-02-29");
+  for (const mau of ["", "31/02/2026", "29/02/2027", "32/01/2026", "00/10/2026", "10/13/2026", "7/12", "ontem", "07/12/1800"]) {
+    assert.equal(L.textoParaISO(mau), null, mau);
+  }
+});
+
+test("isoParaTexto", () => {
+  assert.equal(L.isoParaTexto("2026-12-07"), "07/12/2026");
+  assert.equal(L.isoParaTexto(""), "");
+  assert.equal(L.isoParaTexto(null), "");
+});
+
+test("semanasDoMes: seis semanas, de segunda a domingo", () => {
+  const dez = L.semanasDoMes(2026, 12); // 1 de dezembro de 2026 é terça
+  assert.equal(dez.length, 42);
+  assert.equal(dez[0].iso, "2026-11-30");
+  assert.equal(dez[0].doMes, false);
+  assert.equal(dez[1].iso, "2026-12-01");
+  assert.equal(dez.filter((d) => d.doMes).length, 31);
+  assert.equal(dez[41].iso, "2027-01-10");
+  const fev = L.semanasDoMes(2027, 2); // começa a uma segunda
+  assert.equal(fev[0].iso, "2027-02-01");
+  assert.equal(fev[0].doMes, true);
+  assert.equal(fev.filter((d) => d.doMes).length, 28);
+});
+
 test("reparte não perde cêntimos", () => {
   assert.deepEqual(L.reparte(1000, 3), [333.34, 333.33, 333.33]);
   assert.equal(L.reparte(999.99, 6).reduce((a, b) => a + Math.round(b * 100), 0), 99999);
@@ -81,6 +113,69 @@ test("resumo do mês", () => {
   });
 });
 
+const dadosAnalise = () => ({
+  clientes: [{ id: "c1", nome: "Alfa" }, { id: "c2", nome: "Beta" }],
+  servicos: [{ id: "s1", nome: "Marca" }, { id: "s2", nome: "Websites" }],
+  projetos: [{ id: "p1", cliente_id: "c1", servicos: ["s1", "s2"] }, { id: "p2", cliente_id: "c2", servicos: [] }],
+  pagamentos: [
+    { projeto_id: "p1", tipo: "unico", valor: 100.01, vence_em: "2026-11-01", recebido_em: "2026-11-03" },
+    { projeto_id: "p1", tipo: "mensal", valor: 50, vence_em: "2026-12-01", recebido_em: "2026-12-02" },
+    { projeto_id: "p2", tipo: "unico", valor: 200, vence_em: "2025-12-01", recebido_em: "2025-12-05" },
+    { projeto_id: "p2", tipo: "unico", valor: 70, vence_em: "2026-12-20", recebido_em: null },
+    { projeto_id: "p2", tipo: "unico", valor: 40, vence_em: "2026-10-01", recebido_em: null },
+    { projeto_id: "p1", tipo: "mensal", valor: 50, vence_em: "2027-01-01", recebido_em: null },
+  ],
+  custos: [
+    { data: "2026-11-10", valor: 30, categoria: "software", cliente_id: "c1", projeto_id: null },
+    { data: "2026-10-02", valor: 60, categoria: "marketing", cliente_id: null, projeto_id: null },
+    { data: "2026-09-02", valor: 90, categoria: "software", cliente_id: null, projeto_id: "p2" },
+    { data: "2025-03-02", valor: 10, categoria: "outros", cliente_id: null, projeto_id: null },
+  ],
+});
+
+test("mesesDoPeriodo: últimos 12 meses ou um ano, com o período anterior", () => {
+  const ultimos = L.mesesDoPeriodo("12m", "2026-12-08");
+  assert.deepEqual([ultimos.meses[0], ultimos.meses[11], ultimos.anteriores[0], ultimos.anteriores[11]], ["2026-01", "2026-12", "2025-01", "2025-12"]);
+  const ano = L.mesesDoPeriodo("2025", "2026-12-08");
+  assert.deepEqual([ano.meses[0], ano.meses[11], ano.anteriores[0]], ["2025-01", "2025-12", "2024-01"]);
+});
+
+test("analise: totais, séries por mês e período anterior", () => {
+  const a = L.analise(dadosAnalise(), "12m", "2026-12-08");
+  assert.deepEqual(a.totais, { receita: 150.01, custos: 180, lucro: -29.99, margem: -20 });
+  assert.deepEqual(a.anterior, { receita: 200, custos: 10, lucro: 190, margem: 95 });
+  assert.equal(a.receita[10], 100.01);
+  assert.equal(a.custos[10], 30);
+  assert.equal(a.lucro[10], 70.01);
+  assert.equal(a.acumulado[8], -90);
+  assert.equal(a.acumulado[11], -29.99);
+  assert.deepEqual([a.recorrente[11], a.pontual[10]], [50, 100.01]);
+});
+
+test("analise: categorias, clientes e serviços sem perder cêntimos", () => {
+  const a = L.analise(dadosAnalise(), "12m", "2026-12-08");
+  assert.deepEqual(a.porCategoria, [{ categoria: "software", valor: 120 }, { categoria: "marketing", valor: 60 }]);
+  assert.deepEqual(a.porCliente, [
+    { id: "c1", nome: "Alfa", receita: 150.01, custos: 30, lucro: 120.01 },
+    { id: "c2", nome: "Beta", receita: 0, custos: 90, lucro: -90 },
+  ]);
+  // 150,01 € divididos pelos dois serviços do projeto
+  assert.deepEqual(a.porServico, [{ nome: "Marca", valor: 75.01 }, { nome: "Websites", valor: 75 }]);
+});
+
+test("analise sem receita não inventa margem", () => {
+  assert.equal(L.analise({ ...dadosAnalise(), pagamentos: [] }, "12m", "2026-12-08").totais.margem, null);
+});
+
+test("previsao: agendado por mês, média dos custos dos 3 meses anteriores e atraso à parte", () => {
+  const p = L.previsao(dadosAnalise(), "2026-12-08");
+  assert.deepEqual(p.meses.slice(0, 3), ["2026-12", "2027-01", "2027-02"]);
+  assert.equal(p.meses.length, 6);
+  assert.deepEqual(p.agendado.slice(0, 3), [70, 50, 0]);
+  assert.equal(p.mediaCustos, 60);
+  assert.equal(p.emAtraso, 40);
+});
+
 test("csv protege fórmulas, aspas e separadores", () => {
   const out = L.csv([{ nome: '=1+1', nota: 'diz "olá"; adeus' }], ["nome", "nota"]);
   assert.equal(out, 'nome;nota\r\n\'=1+1;"diz ""olá""; adeus"');
@@ -92,4 +187,10 @@ test("planoPagamentos: com prestações já recebidas, reparte só o que falta",
   assert.deepEqual(plano.map((p) => [p.parcela, p.valor]), [[2, 800], [3, 800]]);
   assert.deepEqual(L.planoPagamentos(proposta({ valor_unico: 1600 }), "2026-12-07", recebidos), []);
   assert.deepEqual(L.planoPagamentos(proposta({ valor_unico: 2000 }), "2026-12-07", recebidos).map((p) => [p.parcela, p.valor]), [[2, 400]]);
+});
+
+test("o 404.html é igual ao index.html, para os endereços sem # abrirem no GitHub Pages", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const ler = (f) => readFile(new URL(`../${f}`, import.meta.url), "utf8");
+  assert.equal(await ler("404.html"), await ler("index.html"));
 });

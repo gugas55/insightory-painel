@@ -22,6 +22,29 @@ export function somaDias(iso, n) {
   return new Date(Date.UTC(a, m - 1, d + n)).toISOString().slice(0, 10);
 }
 
+/** "7/1/2027", "07-12-26" ou "07122026" → "AAAA-MM-DD"; null se a data não existir. */
+export function textoParaISO(texto) {
+  const partes = /^\s*(\d{1,2})([/.-])(\d{1,2})\2(\d{2}|\d{4})\s*$/.exec(texto) || /^\s*(\d{2})()(\d{2})(\d{4})\s*$/.exec(texto);
+  if (!partes) return null;
+  const [dia, mes] = [Number(partes[1]), Number(partes[3])];
+  const ano = partes[4].length === 2 ? 2000 + Number(partes[4]) : Number(partes[4]);
+  const data = new Date(Date.UTC(ano, mes - 1, dia));
+  const existe = ano >= 1900 && ano <= 2100 && data.getUTCMonth() === mes - 1 && data.getUTCDate() === dia;
+  return existe ? data.toISOString().slice(0, 10) : null;
+}
+
+export const isoParaTexto = (iso) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "");
+
+/** As seis semanas (de segunda a domingo) que mostram um mês num calendário. */
+export function semanasDoMes(ano, mes) {
+  const primeiro = `${ano}-${doisDigitos(mes)}-01`;
+  const recuo = (new Date(Date.UTC(ano, mes - 1, 1)).getUTCDay() + 6) % 7;
+  return Array.from({ length: 42 }, (_, i) => {
+    const iso = somaDias(primeiro, i - recuo);
+    return { iso, dia: Number(iso.slice(8)), doMes: iso.slice(0, 7) === primeiro.slice(0, 7) };
+  });
+}
+
 const centimos = (v) => Math.round(Number(v || 0) * 100);
 export const soma = (valores) => valores.reduce((t, v) => t + centimos(v), 0) / 100;
 
@@ -119,6 +142,90 @@ export function resumo({ pagamentos, propostas, metas }, hoje = hojeISO()) {
     mensal: soma(propostas.filter((p) => mensalidadeAtiva(p, hoje)).map((p) => p.valor_mensal)),
     metaMes: metaDe(metas, ano, mes),
     metaAno: metaDe(metas, ano, 0),
+  };
+}
+
+/* ---------- análise de receitas e custos ---------- */
+
+const dozeMesesAte = (fim) => Array.from({ length: 12 }, (_, i) => somaMeses(`${fim}-01`, i - 11).slice(0, 7));
+
+/** periodo: "12m" (últimos 12 meses) ou um ano, como "2026". */
+export function mesesDoPeriodo(periodo, hoje = hojeISO()) {
+  const fim = periodo === "12m" ? hoje.slice(0, 7) : `${periodo}-12`;
+  return { meses: dozeMesesAte(fim), anteriores: dozeMesesAte(somaMeses(`${fim}-01`, -12).slice(0, 7)) };
+}
+
+const nosMeses = (lista, campo, meses) => {
+  const quais = new Set(meses);
+  return lista.filter((l) => l[campo] && quais.has(l[campo].slice(0, 7)));
+};
+const somaDoMes = (lista, campo, mes) => soma(lista.filter((l) => l[campo].startsWith(mes)).map((l) => l.valor));
+const diferenca = (a, b) => (centimos(a) - centimos(b)) / 100;
+
+function totaisDe(recebidos, custos) {
+  const receita = soma(recebidos.map((p) => p.valor));
+  const gasto = soma(custos.map((c) => c.valor));
+  const lucro = diferenca(receita, gasto);
+  return { receita, custos: gasto, lucro, margem: receita > 0 ? Math.round((lucro / receita) * 100) : null };
+}
+
+/** Junta valores por chave, em cêntimos. */
+function agrupar(entradas) {
+  const total = new Map();
+  for (const [chave, valor] of entradas) total.set(chave, (total.get(chave) || 0) + centimos(valor));
+  return [...total].map(([chave, c]) => [chave, c / 100]);
+}
+
+/** Receita conta pela data de recebimento e custos pela data do custo, sempre sem IVA. */
+export function analise({ pagamentos, custos, projetos, clientes, servicos }, periodo, hoje = hojeISO()) {
+  const { meses, anteriores } = mesesDoPeriodo(periodo, hoje);
+  const recebidos = nosMeses(pagamentos, "recebido_em", meses);
+  const gastos = nosMeses(custos, "data", meses);
+
+  const receita = meses.map((m) => somaDoMes(recebidos, "recebido_em", m));
+  const custo = meses.map((m) => somaDoMes(gastos, "data", m));
+  const lucro = meses.map((_, i) => diferenca(receita[i], custo[i]));
+  const acumulado = lucro.map((_, i) => soma(lucro.slice(0, i + 1)));
+  const recorrente = meses.map((m) => somaDoMes(recebidos.filter((p) => p.tipo === "mensal"), "recebido_em", m));
+  const pontual = meses.map((_, i) => diferenca(receita[i], recorrente[i]));
+
+  const projeto = new Map(projetos.map((p) => [p.id, p]));
+  const porValor = (a, b) => b.valor - a.valor;
+  const porCategoria = agrupar(gastos.map((g) => [g.categoria, g.valor])).map(([categoria, valor]) => ({ categoria, valor })).sort(porValor);
+
+  const entra = new Map(agrupar(recebidos.map((p) => [projeto.get(p.projeto_id)?.cliente_id, p.valor])));
+  const sai = new Map(agrupar(gastos.map((g) => [g.cliente_id || projeto.get(g.projeto_id)?.cliente_id, g.valor])));
+  const porCliente = clientes
+    .filter((c) => entra.has(c.id) || sai.has(c.id))
+    .map((c) => ({ id: c.id, nome: c.nome, receita: entra.get(c.id) || 0, custos: sai.get(c.id) || 0, lucro: diferenca(entra.get(c.id) || 0, sai.get(c.id) || 0) }))
+    .sort((a, b) => b.lucro - a.lucro);
+
+  // um pagamento de um projeto com vários serviços divide-se por eles
+  const nomeServico = new Map(servicos.map((s) => [s.id, s.nome]));
+  const porServico = agrupar(recebidos.flatMap((p) => {
+    const nomes = (projeto.get(p.projeto_id)?.servicos || []).map((id) => nomeServico.get(id)).filter(Boolean);
+    const quais = nomes.length ? nomes : ["Sem serviço"];
+    return reparte(p.valor, quais.length).map((parte, i) => [quais[i], parte]);
+  })).map(([nome, valor]) => ({ nome, valor })).sort(porValor);
+
+  return {
+    meses, receita, custos: custo, lucro, acumulado, recorrente, pontual, porCategoria, porCliente, porServico,
+    totais: totaisDe(recebidos, gastos),
+    anterior: totaisDe(nosMeses(pagamentos, "recebido_em", anteriores), nosMeses(custos, "data", anteriores)),
+  };
+}
+
+/** Próximos 6 meses: o que está agendado receber, contra a média dos custos dos 3 meses completos anteriores. */
+export function previsao({ pagamentos, custos }, hoje = hojeISO()) {
+  const primeiro = `${hoje.slice(0, 7)}-01`;
+  const meses = Array.from({ length: 6 }, (_, i) => somaMeses(primeiro, i).slice(0, 7));
+  const porReceber = pagamentos.filter((p) => !p.recebido_em);
+  const anteriores = [1, 2, 3].map((n) => somaMeses(primeiro, -n).slice(0, 7));
+  return {
+    meses,
+    agendado: meses.map((m) => soma(porReceber.filter((p) => p.vence_em >= hoje && p.vence_em.startsWith(m)).map((p) => p.valor))),
+    mediaCustos: Math.round(centimos(soma(nosMeses(custos, "data", anteriores).map((c) => c.valor))) / 3) / 100,
+    emAtraso: soma(porReceber.filter((p) => p.vence_em < hoje).map((p) => p.valor)),
   };
 }
 

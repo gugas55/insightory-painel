@@ -6,6 +6,8 @@ export const DEMO = new URLSearchParams(location.search).has("demo") && ["localh
 const PAGINA = 1000;
 const SEM_ACESSO = "Esta conta não tem acesso ao painel.";
 const DEPOSITO = "painel-faturas";
+const SEM_CUSTOS = "Os custos ainda não estão ativos na base de dados (correr sql/custos.sql).";
+const pasta = (tabela, id) => (tabela === "custos" ? `custos/${id}` : id);
 
 /** Nome do ficheiro sem acentos nem símbolos, para servir de caminho no depósito. */
 const nomeSeguro = (nome) => nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(-80) || "fatura";
@@ -14,6 +16,7 @@ function mensagem(erro) {
   const texto = erro?.message || "";
   if (/invalid login credentials/i.test(texto)) return "Email ou palavra-passe errados.";
   if (/failed to fetch|network/i.test(texto)) return "Sem ligação ao servidor. Verifique a internet e tente outra vez.";
+  if (/painel_custos/i.test(texto) && /schema cache|does not exist/i.test(texto)) return SEM_CUSTOS;
   if (/fatura_|bucket not found|painel-faturas/i.test(texto)) return "As faturas ainda não estão ativas na base de dados (correr sql/faturas.sql).";
   if (/exceeded the maximum allowed size|payload too large/i.test(texto)) return "A fatura passa dos 10 MB.";
   if (/mime type/i.test(texto)) return "A fatura tem de ser PDF, PNG ou JPG.";
@@ -64,7 +67,16 @@ function storeSupabase({ url, chave }) {
     async carregar() {
       const listas = await Promise.all(TABELAS.map(tudo));
       const admins = ok(await t("admins").select("nome, criado_em"));
-      return { ...Object.fromEntries(TABELAS.map((nome, i) => [nome, listas[i]])), admins };
+      // os custos são um acrescento: sem sql/custos.sql o resto do painel continua a funcionar
+      let custos = [];
+      let custosAtivos = true;
+      try {
+        custos = await tudo("custos");
+      } catch (erro) {
+        if (erro.message !== SEM_CUSTOS) throw erro;
+        custosAtivos = false;
+      }
+      return { ...Object.fromEntries(TABELAS.map((nome, i) => [nome, listas[i]])), admins, custos, custosAtivos };
     },
     inserir: async (nome, linha) => ok(await t(nome).insert(linha).select().single()),
     atualizar: async (nome, id, alteracao) => ok(await t(nome).update(alteracao).eq("id", id).select().single()),
@@ -75,21 +87,21 @@ function storeSupabase({ url, chave }) {
       linhas.length ? ok(await t("pagamentos").upsert(linhas, { onConflict: "proposta_id,tipo,parcela", ignoreDuplicates: true })) : null,
 
     /** Envia o ficheiro e só depois o liga ao pagamento; a fatura anterior, se houver, apaga-se no fim. */
-    async anexarFatura(pagamento, ficheiro) {
-      const caminho = `${pagamento.id}/${Date.now()}-${nomeSeguro(ficheiro.name)}`;
+    async anexarFatura(tabela, item, ficheiro) {
+      const caminho = `${pasta(tabela, item.id)}/${Date.now()}-${nomeSeguro(ficheiro.name)}`;
       const envio = await sb.storage.from(DEPOSITO).upload(caminho, ficheiro, { contentType: ficheiro.type });
       if (envio.error) throw new Error(mensagem(envio.error));
       try {
-        ok(await t("pagamentos").update({ fatura_ficheiro: caminho, fatura_nome: ficheiro.name }).eq("id", pagamento.id).select().single());
+        ok(await t(tabela).update({ fatura_ficheiro: caminho, fatura_nome: ficheiro.name }).eq("id", item.id).select().single());
       } catch (erro) {
         await sb.storage.from(DEPOSITO).remove([caminho]);
         throw erro;
       }
-      if (pagamento.fatura_ficheiro) await sb.storage.from(DEPOSITO).remove([pagamento.fatura_ficheiro]);
+      if (item.fatura_ficheiro) await sb.storage.from(DEPOSITO).remove([item.fatura_ficheiro]);
     },
-    async removerFatura(pagamento) {
-      ok(await t("pagamentos").update({ fatura_ficheiro: null, fatura_nome: null }).eq("id", pagamento.id).select().single());
-      if (pagamento.fatura_ficheiro) await sb.storage.from(DEPOSITO).remove([pagamento.fatura_ficheiro]);
+    async removerFatura(tabela, item) {
+      ok(await t(tabela).update({ fatura_ficheiro: null, fatura_nome: null }).eq("id", item.id).select().single());
+      if (item.fatura_ficheiro) await sb.storage.from(DEPOSITO).remove([item.fatura_ficheiro]);
     },
     // ao apagar pagamentos, projetos ou clientes as linhas vão-se sozinhas; os ficheiros têm de ser apagados à parte
     async removerFicheiros(caminhos) {
@@ -137,7 +149,24 @@ function dadosDemo() {
     .map((pg) => ({ ...pg, id: `g${(n += 1)}`, recebido_em: pg.vence_em < somaDias(hoje, -35) ? pg.vence_em : null }));
   const [ano, mes] = hoje.split("-").map(Number);
   const metas = [{ id: "m0", ano, mes: 0, valor: 30000 }, { id: "m1", ano, mes, valor: 3500 }];
-  return { servicos, clientes, contactos, projetos, propostas, pagamentos, metas, admins: [{ nome: "Demonstração", criado_em: hoje }] };
+  // histórico inventado de um ano, para a análise ter o que mostrar
+  const dia = (meses, d) => `${somaMeses(`${hoje.slice(0, 7)}-01`, -meses).slice(0, 7)}-${String(d).padStart(2, "0")}`;
+  [[11, 900, "p1"], [10, 1400, "p2"], [9, 650, "p3"], [8, 2100, "p1"], [7, 800, "p2"], [6, 1750, "p3"], [5, 2400, "p1"], [4, 1200, "p2"], [3, 1900, "p3"], [2, 700, "p2"], [1, 1600, "p2"]]
+    .forEach(([meses, valor, projeto_id]) => pagamentos.push({ id: `g${(n += 1)}`, projeto_id, proposta_id: null, tipo: "unico", parcela: 1, descricao: "Trabalho pontual", valor, iva: 23, vence_em: dia(meses, 8), recebido_em: dia(meses, 12) }));
+  const custos = [];
+  const custo = (meses, descricao, categoria, valor, fornecedor, projeto_id = null) => custos.push({
+    id: `x${custos.length + 1}`, descricao, categoria, fornecedor, valor, iva: 23, data: dia(meses, 3), projeto_id,
+    cliente_id: projetos.find((p) => p.id === projeto_id)?.cliente_id || null, notas: null, fatura_ficheiro: null, fatura_nome: null,
+  });
+  for (let meses = 11; meses >= 0; meses -= 1) {
+    custo(meses, "Subscrições de software", "software", 118 + (meses % 3) * 12, "Fornecedor Exemplo");
+    custo(meses, "Contabilidade", "contabilidade", 150, "Gabinete Demonstração");
+    if (meses % 2 === 0) custo(meses, "Anúncios", "marketing", 90 + (meses % 4) * 40, "Rede Exemplo");
+    if (meses % 3 === 1) custo(meses, "Apoio de programação", "subcontratacao", 420 + meses * 15, "Parceiro Fictício", meses % 2 ? "p2" : "p1");
+  }
+  custo(5, "Portátil", "equipamento", 1350, "Loja Exemplo");
+  custo(2, "Visita ao cliente", "deslocacoes", 74, null, "p1");
+  return { servicos, clientes, contactos, projetos, propostas, pagamentos, metas, custos, custosAtivos: true, admins: [{ nome: "Demonstração", criado_em: hoje }] };
 }
 
 // PDF mínimo, só para o modo de demonstração ter uma fatura que se possa abrir.
@@ -164,6 +193,11 @@ function storeMemoria() {
   };
   const dependentes = { clientes: [["contactos", "cliente_id"], ["projetos", "cliente_id"]], projetos: [["propostas", "projeto_id"], ["pagamentos", "projeto_id"]] };
   const apagar = async (nome, id) => {
+    // como na base de dados: um custo não desaparece com o cliente ou o projeto, só perde a ligação
+    for (const x of dados.custos) {
+      if (nome === "clientes" && x.cliente_id === id) x.cliente_id = null;
+      if (nome === "projetos" && x.projeto_id === id) x.projeto_id = null;
+    }
     for (const [filho, chave] of dependentes[nome] || []) {
       for (const l of dados[filho].filter((x) => x[chave] === id)) await apagar(filho, l.id);
     }
@@ -190,15 +224,15 @@ function storeMemoria() {
         if (!existe) await inserir("pagamentos", { fatura_ficheiro: null, fatura_nome: null, ...l });
       }
     },
-    async anexarFatura(pagamento, ficheiro) {
-      const p = dados.pagamentos.find((x) => x.id === pagamento.id);
+    async anexarFatura(tabela, item, ficheiro) {
+      const p = dados[tabela].find((x) => x.id === item.id);
       ficheiros.delete(p.fatura_ficheiro);
-      const caminho = `demo/${p.id}/${nomeSeguro(ficheiro.name)}`;
+      const caminho = `demo/${pasta(tabela, p.id)}/${nomeSeguro(ficheiro.name)}`;
       ficheiros.set(caminho, ficheiro);
       Object.assign(p, { fatura_ficheiro: caminho, fatura_nome: ficheiro.name });
     },
-    async removerFatura(pagamento) {
-      const p = dados.pagamentos.find((x) => x.id === pagamento.id);
+    async removerFatura(tabela, item) {
+      const p = dados[tabela].find((x) => x.id === item.id);
       ficheiros.delete(p.fatura_ficheiro);
       Object.assign(p, { fatura_ficheiro: null, fatura_nome: null });
     },
