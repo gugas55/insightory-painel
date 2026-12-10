@@ -233,3 +233,13 @@ test("estadoEmail: um pendente com mais de 2 minutos fica por confirmar", () => 
   assert.equal(L.estadoEmail({ estado: "pendente", criado_em: "2026-12-08T11:59:00Z" }, agora), "a_enviar");
   assert.equal(L.estadoEmail({ estado: "pendente", criado_em: "2026-12-08T11:57:00Z" }, agora), "por_confirmar");
 });
+
+test("valoresEmail: dados do contacto, do cliente, da proposta e da data", () => {
+  const v = L.valoresEmail({ contacto: { nome: "Rita Exemplo", cargo: "" }, cliente: { nome: "Hotel Mar", nif: "500000000" }, proposta: { titulo: "Site", valor_unico: 1200 }, hoje: "2026-01-05" });
+  assert.equal(v.primeiro_nome, "Rita");
+  assert.equal(v.cargo, undefined);
+  assert.deepEqual([v.cliente, v.nif, v.proposta, v.mes, v.mes_anterior, v.ano, v.data], ["Hotel Mar", "500000000", "Site", "janeiro", "dezembro", "2026", "5 de janeiro de 2026"]);
+  assert.ok(v.valor.endsWith("+ IVA"));
+  assert.deepEqual(L.VARIAVEIS_EMAIL, L.CAMPOS_EMAIL.map(([n]) => n));
+  assert.equal(L.preencherVariaveis("Fatura de {{mes_anterior}} para {{cliente}}", v), "Fatura de dezembro para Hotel Mar");
+});

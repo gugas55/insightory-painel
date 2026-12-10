@@ -102,9 +102,33 @@ export function validarRemetente(remetente) {
 // Tipografia de sistema: o Outlook ignora as fontes web.
 const FONTE = "'Helvetica Neue',Helvetica,Arial,sans-serif";
 
-const paragrafos = (corpo) =>
-  corpo.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
-    .map((p) => `<p style="margin:0 0 16px 0;">${escapar(p).replace(/\n/g, "<br>")}</p>`).join("");
+/* Formatação do texto, com marcas simples (o servidor nunca recebe HTML):
+ *   **negrito**   *itálico*   __sublinhado__
+ *   [centro] / [direita] / [justificado] / [esquerda] no início de um parágrafo alinha-o
+ *   linhas começadas por "- " formam uma lista
+ * O texto é escapado primeiro; as marcas só acrescentam etiquetas fixas. */
+export const ALINHAMENTOS = { esquerda: "left", centro: "center", direita: "right", justificado: "justify" };
+export const MARCA_ALINHAMENTO = /^\[(esquerda|centro|direita|justificado)\][ \t]*\n?/;
+
+const enfase = (texto) => escapar(texto)
+  .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "<strong>$1</strong>")
+  .replace(/__(?=\S)(.+?)(?<=\S)__/g, "<u>$1</u>")
+  // itálico só entre palavras: "2*3*4" fica como está
+  .replace(/(^|[^\p{L}\p{N}*])\*(?=[^\s*])([^*]*?[^\s*])\*(?![\p{L}\p{N}*])/gu, "$1<em>$2</em>");
+
+function paragrafo(bloco) {
+  const marca = bloco.match(MARCA_ALINHAMENTO);
+  const alinhar = marca ? `text-align:${ALINHAMENTOS[marca[1]]};` : "";
+  const texto = marca ? bloco.slice(marca[0].length).trim() : bloco;
+  if (!texto) return "";
+  const linhas = texto.split("\n");
+  if (linhas.every((l) => /^- \S/.test(l))) {
+    return `<ul style="margin:0 0 16px 0;padding-left:24px;${alinhar}">${linhas.map((l) => `<li style="margin:0 0 4px 0;">${enfase(l.slice(2))}</li>`).join("")}</ul>`;
+  }
+  return `<p style="margin:0 0 16px 0;${alinhar}">${linhas.map(enfase).join("<br>")}</p>`;
+}
+
+const paragrafos = (corpo) => corpo.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).map(paragrafo).join("");
 
 function assinatura(r) {
   const linhas = [

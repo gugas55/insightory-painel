@@ -241,7 +241,29 @@ export const csv = (linhas, colunas) => [colunas.join(";"), ...linhas.map((l) =>
 
 /* ---------- emails ---------- */
 
-export const VARIAVEIS_EMAIL = ["contacto", "cliente", "proposta", "valor", "proximo_passo"];
+/** Os campos que se inserem no email com um clique: [nome, rótulo]. Vêm da ficha do cliente, do contacto, da proposta e da data. */
+export const CAMPOS_EMAIL = [
+  ["primeiro_nome", "Primeiro nome"], ["contacto", "Nome do contacto"], ["cargo", "Cargo do contacto"],
+  ["cliente", "Empresa / hotel"], ["nif", "NIF do cliente"], ["website", "Website do cliente"],
+  ["proposta", "Proposta"], ["valor", "Valor da proposta"], ["proximo_passo", "Próximo passo"],
+  ["mes", "Mês atual"], ["mes_anterior", "Mês anterior"], ["ano", "Ano"], ["data", "Data de hoje"],
+];
+export const VARIAVEIS_EMAIL = CAMPOS_EMAIL.map(([nome]) => nome);
+
+/** Os valores dos campos para um email. `hoje` em ISO (AAAA-MM-DD); o que não se sabe fica undefined. */
+export function valoresEmail({ contacto, cliente, proposta, hoje }) {
+  const [a, m, d] = hoje.split("-").map(Number);
+  const data = new Date(a, m - 1, d);
+  const mes = (dt) => dt.toLocaleDateString("pt-PT", { month: "long" });
+  return {
+    primeiro_nome: contacto?.nome?.trim().split(/\s+/)[0],
+    contacto: contacto?.nome, cargo: contacto?.cargo || undefined,
+    cliente: cliente?.nome, nif: cliente?.nif || undefined, website: cliente?.website || undefined,
+    proposta: proposta?.titulo, valor: (proposta && valorParaEmail(proposta)) || undefined, proximo_passo: proposta?.proximo_passo || undefined,
+    mes: mes(data), mes_anterior: mes(new Date(a, m - 2, 1)), ano: String(a),
+    data: data.toLocaleDateString("pt-PT", { day: "numeric", month: "long", year: "numeric" }),
+  };
+}
 const CAMPO = /\{\{\s*([a-z_]+)\s*\}\}/g;
 const QUALQUER_CAMPO = /\{\{[^{}]*\}\}/g;
 

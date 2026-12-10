@@ -3,7 +3,7 @@
 import * as L from "./logic.js";
 import { h, botao, confirmar, tabela } from "./ui.js";
 import { cabecalho, seccao, tabelaEmails, EMAIL } from "./views.js";
-import { validarConteudo, validarAnexos, formatarTamanho, TIPOS_ANEXO, LIMITES_ANEXOS } from "../supabase/functions/enviar-email/render.js";
+import { validarConteudo, validarAnexos, formatarTamanho, TIPOS_ANEXO, LIMITES_ANEXOS, MARCA_ALINHAMENTO } from "../supabase/functions/enviar-email/render.js";
 
 /** As marcas com cabeçalho próprio no email (os logótipos estão em supabase/functions/enviar-email/logo.js). */
 const MARCAS_EMAIL = { insightory: "Insightory.Lab", hotelsolutions: "Hotel Solutions.Lab" };
@@ -77,12 +77,95 @@ function painelPrevisao(vazio) {
   };
 }
 
+/* ---------- editor: formatação e campos ---------- */
+// A formatação são marcas simples no texto (**negrito**, [centro]…), que render.js transforma no email.
+
+const avisarMudanca = (el) => el.dispatchEvent(new Event("input", { bubbles: true }));
+
+/** Mete texto onde está o cursor (ou no lugar do que está selecionado). */
+function inserir(el, texto) {
+  const a = el.selectionStart ?? el.value.length;
+  el.setRangeText(texto, a, el.selectionEnd ?? a, "end");
+  el.focus();
+  avisarMudanca(el);
+}
+
+/** Põe a marca à volta da seleção; se já lá estiver, tira-a. Sem seleção, escreve "texto" já selecionado. */
+function envolver(el, marca) {
+  const { selectionStart: a, selectionEnd: b, value: v } = el;
+  if (a !== b && v.slice(a - marca.length, a) === marca && v.slice(b, b + marca.length) === marca) {
+    el.setRangeText(v.slice(a, b), a - marca.length, b + marca.length, "select");
+  } else {
+    const escolhido = v.slice(a, b) || "texto";
+    el.setRangeText(`${marca}${escolhido}${marca}`, a, b, "end");
+    el.setSelectionRange(a + marca.length, a + marca.length + escolhido.length);
+  }
+  el.focus();
+  avisarMudanca(el);
+}
+
+/** Aplica `mudar` a cada parágrafo tocado pela seleção (parágrafos separados por uma linha em branco). */
+function porParagrafo(el, mudar) {
+  const { selectionStart: a, selectionEnd: b, value: v } = el;
+  const antes = v.lastIndexOf("\n\n", Math.max(0, a - 1));
+  const inicio = antes === -1 ? 0 : antes + 2;
+  const depois = v.indexOf("\n\n", b);
+  const fim = depois === -1 ? v.length : depois;
+  el.setRangeText(v.slice(inicio, fim).split(/(\n{2,})/).map((p, i) => (i % 2 ? p : mudar(p))).join(""), inicio, fim, "end");
+  el.focus();
+  avisarMudanca(el);
+}
+const alinhar = (el, tipo) => porParagrafo(el, (p) => {
+  const sem = p.replace(MARCA_ALINHAMENTO, "");
+  return !sem.trim() || tipo === "esquerda" ? sem : `[${tipo}] ${sem}`;
+});
+const alternarLista = (el) => porParagrafo(el, (p) => {
+  const marca = p.match(MARCA_ALINHAMENTO)?.[0] || "";
+  const linhas = p.slice(marca.length).split("\n");
+  const lista = linhas.filter((l) => l.trim()).every((l) => l.startsWith("- "));
+  return marca + linhas.map((l) => (!l.trim() ? l : lista ? l.slice(2) : l.startsWith("- ") ? l : `- ${l}`)).join("\n");
+});
+
+/** O mousedown não tira o foco à caixa de texto: a seleção fica onde estava. */
+const ferramenta = (conteudo, titulo, acao, classe = "") => h("button", {
+  type: "button", class: `ferramenta ${classe}`.trim(), title: titulo, "aria-label": titulo,
+  onmousedown: (e) => e.preventDefault(), onclick: acao,
+}, conteudo);
+
+function ferramentasTexto(el) {
+  return h("div", { class: "ferramentas", role: "toolbar", "aria-label": "Formatação do texto" },
+    ferramenta(h("strong", null, "N"), "Negrito", () => envolver(el, "**")),
+    ferramenta(h("em", null, "I"), "Itálico", () => envolver(el, "*")),
+    ferramenta(h("u", null, "S"), "Sublinhado", () => envolver(el, "__")),
+    ferramenta("Lista", "Lista com marcas", () => alternarLista(el)),
+    h("span", { class: "ferramentas__separador", "aria-hidden": "true" }),
+    ferramenta("Esquerda", "Alinhar à esquerda", () => alinhar(el, "esquerda")),
+    ferramenta("Centro", "Centrar", () => alinhar(el, "centro")),
+    ferramenta("Direita", "Alinhar à direita", () => alinhar(el, "direita")),
+    ferramenta("Justificado", "Justificar", () => alinhar(el, "justificado")));
+}
+
+/** Os campos para inserir com um clique, no assunto ou no texto (onde estiver o cursor).
+ *  `valorDe(nome)`: o valor real, se já se sabe (no envio); senão entra {{nome}}, trocado mais tarde. */
+function camposParaInserir(alvo, valorDe = () => undefined) {
+  return h("div", { class: "campos-inserir", role: "group", "aria-label": "Inserir campo" },
+    h("span", { class: "campos-inserir__titulo" }, "Inserir"),
+    L.CAMPOS_EMAIL.map(([nome, rotulo]) => ferramenta(rotulo, `Inserir ${rotulo.toLowerCase()}`, () => inserir(alvo(), valorDe(nome) || `{{${nome}}}`), "ferramenta--campo")));
+}
+
+/** A caixa de texto com a barra de formatação por cima e os campos por baixo. `campos` segue o último campo com o cursor. */
+function editor(corpo, outros, valorDe) {
+  let alvo = corpo;
+  for (const el of [corpo, ...outros]) el.addEventListener("focus", () => { alvo = el; });
+  return h("div", { class: "editor" }, ferramentasTexto(corpo), corpo, camposParaInserir(() => alvo, valorDe));
+}
+
 const campoEmail = (prefixo) => (rotulo, nome, controlo, ajuda, largo = true) =>
   h("div", { class: `campo${largo ? " campo--largo" : ""}` }, h("label", { for: `${prefixo}-${nome}` }, rotulo), controlo, ajuda && h("small", null, ajuda));
 
 /* ---------- um modelo: formulário e, ao lado, como fica ---------- */
 
-const VARIAVEIS = "Podes usar {{contacto}}, {{cliente}}, {{proposta}}, {{valor}} e {{proximo_passo}}: são trocados pelos dados reais ao escrever o email.";
+const AJUDA_MODELO = "Os campos entram onde está o cursor (no assunto ou no texto) e são trocados pelos dados do cliente quando usares o modelo. Parágrafos separados por uma linha em branco.";
 
 /** `/emails/modelos/novo` ou `/emails/modelos/<id>`. Um modelo novo pode vir preenchido do ecrã de envio (c.estado.modeloNovo). */
 function paginaModelo(c, id) {
@@ -144,7 +227,7 @@ function paginaModelo(c, id) {
           campo("Nome do modelo", "nome", ctl.nome, "Só tu o vês: serve para o escolheres na lista."),
           campo("Cabeçalho", "marca", ctl.marca, "A marca no topo do email. Ao usar o modelo, o email fica com este cabeçalho.", false),
           campo("Assunto", "assunto", ctl.assunto),
-          campo("Texto", "corpo", ctl.corpo, VARIAVEIS),
+          campo("Texto", "corpo", editor(ctl.corpo, [ctl.assunto, ctl.botao_texto]), AJUDA_MODELO),
           campo("Texto do botão (opcional)", "botao-texto", ctl.botao_texto, null, false),
           campo("Endereço do botão (https)", "botao-url", ctl.botao_url, null, false),
           botaoMal,
@@ -250,8 +333,7 @@ function novoEmail(c) {
   const clienteAtual = () => achar(c.d.clientes, contactoAtual()?.cliente_id);
   const bloqueio = (k) => (!k.email ? "sem email" : k.nao_contactar ? "não contactar" : "");
   const valores = () => {
-    const proposta = achar(c.d.propostas, r.proposta_id);
-    return { contacto: contactoAtual()?.nome, cliente: clienteAtual()?.nome, proposta: proposta?.titulo, valor: proposta && L.valorParaEmail(proposta), proximo_passo: proposta?.proximo_passo };
+    return L.valoresEmail({ contacto: contactoAtual(), cliente: clienteAtual(), proposta: achar(c.d.propostas, r.proposta_id), hoje: c.hoje });
   };
   const remetenteOk = Boolean(c.d.remetente?.designacao && c.d.remetente?.nif);
 
@@ -416,7 +498,7 @@ function novoEmail(c) {
   };
 
   opcoesPropostas();
-  if (r.contacto_id) preencher();
+  preencher(); // o mês, o ano e a data sabem-se sempre; o resto quando houver contacto
   estado();
   previsao();
 
@@ -431,7 +513,8 @@ function novoEmail(c) {
           campo("Modelo (opcional)", "modelo", modelos, "Mudar o contacto depois de preencher não altera o texto já escrito.", false),
           campo("Cabeçalho", "marca", marca, "A marca no topo do email. Sai sempre de geral@insightorylab.com.", false),
           campo("Assunto", "assunto", assunto),
-          campo("Texto", "corpo", corpo, "Parágrafos separados por uma linha em branco."),
+          campo("Texto", "corpo", editor(corpo, [assunto, botaoTexto], (nome) => valores()[nome]),
+            "Os campos entram onde está o cursor, já com os dados do contacto escolhido. Parágrafos separados por uma linha em branco."),
           campo("Texto do botão (opcional)", "botao-texto", botaoTexto, null, false),
           campo("Endereço do botão (https)", "botao-url", botaoUrl, null, false),
           botaoMal,

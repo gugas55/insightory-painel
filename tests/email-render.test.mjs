@@ -149,3 +149,14 @@ test("montarHtml: cartão com cantos arredondados", () => {
   assert.ok(html.includes("border-radius:12px 12px 0 0"));
   assert.ok(html.includes("border-radius:0 0 12px 12px"));
 });
+
+test("formatação: negrito, itálico, sublinhado, alinhamento e listas, sempre com o texto escapado", () => {
+  const corpo = "Olá **Rita**, *importante* e __sublinhado__. 2*3*4 fica.\n\n[centro] Centrado\n\n[justificado]\nCom <b>tags</b> **<i>**\n\n- um **item**\n- dois\n\n[outro] fica literal";
+  const html = montarHtml(validarConteudo(bom({ corpo })), remetente, logo);
+  assert.ok(html.includes("Olá <strong>Rita</strong>, <em>importante</em> e <u>sublinhado</u>. 2*3*4 fica."));
+  assert.ok(html.includes('<p style="margin:0 0 16px 0;text-align:center;">Centrado</p>'));
+  assert.ok(html.includes('text-align:justify;">Com &lt;b&gt;tags&lt;/b&gt; <strong>&lt;i&gt;</strong></p>'));
+  assert.ok(html.includes('<li style="margin:0 0 4px 0;">um <strong>item</strong></li><li style="margin:0 0 4px 0;">dois</li></ul>'));
+  assert.ok(html.includes("[outro] fica literal"));
+  assert.doesNotMatch(html, /<b>|<i>/);
+});

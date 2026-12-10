@@ -287,6 +287,18 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .anexos small { color: var(--suave); white-space: nowrap; }
 .anexos__remover { margin-left: auto; background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--suave); text-decoration: underline; cursor: pointer; }
 .anexos__remover:hover { color: var(--tinta); }
+/* editor do email: formatação por cima, campos por baixo */
+.editor textarea { display: block; width: 100%; }
+.ferramentas, .campos-inserir { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1); }
+.ferramentas { margin-bottom: var(--e2); }
+.campos-inserir { margin-top: var(--e2); }
+.campos-inserir__titulo { font-size: 13px; color: var(--suave); margin-right: var(--e1); }
+.ferramenta { font: 500 13px/1 "General Sans", system-ui, sans-serif; color: var(--tinta); background: var(--papel); border: 1px solid #c9c9d0; border-radius: 6px; min-height: 30px; min-width: 30px; padding: 5px 9px; cursor: pointer; }
+.ferramenta:hover { border-color: var(--tinta); }
+.ferramenta strong, .ferramenta em, .ferramenta u { font-size: 14px; }
+.ferramenta--campo { font-weight: 400; background: #f6f6f8; border-color: transparent; }
+.ferramenta--campo:hover { border-color: #c9c9d0; background: var(--papel); }
+.ferramentas__separador { width: 1px; align-self: stretch; background: var(--linha); margin: 0 var(--e1); }
 .previsao__anexos { margin-top: var(--e1, 4px); font-weight: 400; overflow-wrap: anywhere; }
 .email__texto { white-space: pre-line; overflow-wrap: anywhere; max-width: 68ch; }
 @media (max-width: 1100px) {
@@ -299,6 +311,7 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .entrada { display: grid; place-items: center; min-height: 100dvh; padding: 20px; }
 .entrada__form { display: flex; flex-direction: column; gap: 10px; width: min(360px, 100%); padding: var(--e5); background: var(--papel); border: 1px solid var(--borda); border-radius: var(--raio); }
 .entrada__form input, .entrada__form .btn { min-height: 46px; }
+.entrada__logo { display: block; width: 220px; max-width: 100%; height: auto; margin: var(--e2) auto var(--e5); }
 .entrada__form .erro { text-align: center; }
 
 @media (max-width: 760px) {

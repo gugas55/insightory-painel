@@ -222,7 +222,7 @@ function ecraEntrada(erroInicial = "") {
           entrar.disabled = false;
         }
       },
-    }, email, password, entrar, erro)));
+    }, h("img", { src: "/logo.svg", alt: "Insightory.Lab", class: "entrada__logo", width: 220, height: 19 }), email, password, entrar, erro)));
   document.title = "Painel";
 }
 
