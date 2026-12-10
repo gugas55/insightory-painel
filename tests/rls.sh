@@ -38,6 +38,8 @@ run -f sql/faturas.sql
 run -f sql/faturas.sql # idem
 run -f sql/custos.sql
 run -f sql/custos.sql # idem
+run -f sql/emails.sql
+run -f sql/emails.sql # idem
 
 run <<'SQL'
 create function pg_temp.espera_erro(comando text, que text) returns void language plpgsql as $$
@@ -144,5 +146,68 @@ set role authenticated;
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
 delete from painel_clientes where id = '00000000-0000-0000-0000-0000000000c2';
 select pg_temp.confirma((select count(*) = 1 and min(valor) = 50 and count(cliente_id) = 0 from painel_custos), 'o custo fica, sem cliente');
+SQL
+# emails: o painel lê o registo mas não o escreve; remetente e modelos só para admins
+run <<'SQL'
+create function pg_temp.espera_erro(comando text, que text) returns void language plpgsql as $$
+begin
+  begin execute comando; exception when others then return; end;
+  raise exception 'FALHOU: % foi permitido', que;
+end $$;
+create function pg_temp.confirma(condicao boolean, que text) returns void language plpgsql as $$
+begin
+  if condicao is not true then raise exception 'FALHOU: %', que; end if;
+end $$;
+grant execute on function pg_temp.espera_erro(text, text), pg_temp.confirma(boolean, text) to anon, authenticated;
+
+-- como superutilizador, imita o que a função enviar-email faz com a chave de serviço
+insert into painel_clientes (id, nome) values ('00000000-0000-0000-0000-0000000000c3', 'Cliente de emails');
+insert into painel_contactos (id, cliente_id, nome, email) values ('00000000-0000-0000-0000-0000000000f3', '00000000-0000-0000-0000-0000000000c3', 'Pessoa', 'pessoa@exemplo.pt');
+insert into painel_emails (chave, cliente_id, contacto_id, para, assunto, corpo, estado)
+  values ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000c3', '00000000-0000-0000-0000-0000000000f3', 'pessoa@exemplo.pt', 'Olá', 'Texto', 'enviado');
+select pg_temp.confirma((select not nao_contactar from painel_contactos where id = '00000000-0000-0000-0000-0000000000f3'), 'nao_contactar começa a falso');
+select pg_temp.confirma((select count(*) = 1 from painel_remetente), 'o remetente começa com uma linha');
+select pg_temp.espera_erro($c$update painel_clientes set entidade = 'inventada'$c$, 'tipo de cliente desconhecido');
+select pg_temp.espera_erro($c$insert into painel_emails (chave, para, assunto, corpo) values ('00000000-0000-0000-0000-0000000000a1', 'x@y.pt', 'a', 'b')$c$, 'chave repetida');
+select pg_temp.espera_erro($c$insert into painel_emails (chave, para, assunto, corpo, estado) values (gen_random_uuid(), 'x@y.pt', 'a', 'b', 'inventado')$c$, 'estado desconhecido');
+select pg_temp.espera_erro($c$insert into painel_remetente (id) values (false)$c$, 'segunda linha do remetente');
+
+-- admin: lê o registo, não o escreve; guarda o remetente e os modelos
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+select pg_temp.confirma((select count(*) = 1 from painel_emails), 'admin vê o registo');
+select pg_temp.espera_erro($c$insert into painel_emails (chave, para, assunto, corpo) values (gen_random_uuid(), 'x@y.pt', 'a', 'b')$c$, 'admin escrever no registo');
+select pg_temp.espera_erro($c$update painel_emails set estado = 'falhou'$c$, 'admin alterar o registo');
+select pg_temp.espera_erro($c$delete from painel_emails$c$, 'admin apagar o registo');
+update painel_remetente set designacao = 'Empresa de Teste, Lda.', nif = '500000000';
+select pg_temp.confirma((select designacao = 'Empresa de Teste, Lda.' from painel_remetente), 'admin guarda o remetente');
+select pg_temp.espera_erro($c$delete from painel_remetente$c$, 'admin apagar o remetente');
+insert into painel_modelos (nome, assunto, corpo) values ('Modelo', 'Assunto', 'Texto');
+select pg_temp.confirma((select count(*) = 1 from painel_modelos), 'admin guarda modelos');
+update painel_contactos set nao_contactar = true where id = '00000000-0000-0000-0000-0000000000f3';
+select pg_temp.confirma((select nao_contactar from painel_contactos where id = '00000000-0000-0000-0000-0000000000f3'), 'admin marca não contactar');
+
+-- autenticado que não é admin: não vê nem altera nada
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.confirma((select count(*) = 0 from painel_emails), 'intruso não vê o registo');
+select pg_temp.confirma((select count(*) = 0 from painel_remetente), 'intruso não vê o remetente');
+select pg_temp.confirma((select count(*) = 0 from painel_modelos), 'intruso não vê modelos');
+update painel_remetente set designacao = 'intruso';
+delete from painel_modelos;
+select pg_temp.espera_erro($c$insert into painel_modelos (nome, assunto, corpo) values ('x', 'y', 'z')$c$, 'intruso criar modelo');
+
+-- anónimo: sem privilégios
+set role anon;
+set request.jwt.claim.sub = '';
+select pg_temp.espera_erro('select * from painel_emails', 'anónimo ler o registo');
+select pg_temp.espera_erro('select * from painel_remetente', 'anónimo ler o remetente');
+select pg_temp.espera_erro('select * from painel_modelos', 'anónimo ler modelos');
+
+-- nada mudou com as tentativas; apagar o cliente e o contacto não apaga o registo do envio
+reset role;
+select pg_temp.confirma((select designacao = 'Empresa de Teste, Lda.' from painel_remetente), 'remetente intacto');
+select pg_temp.confirma((select count(*) = 1 from painel_modelos), 'modelo intacto');
+delete from painel_clientes where id = '00000000-0000-0000-0000-0000000000c3';
+select pg_temp.confirma((select count(*) = 1 and count(cliente_id) = 0 and count(contacto_id) = 0 and min(para) = 'pessoa@exemplo.pt' from painel_emails), 'o registo sobrevive ao cliente e ao contacto');
 SQL
 echo "RLS: todos os testes passaram"

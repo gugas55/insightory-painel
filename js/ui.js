@@ -200,7 +200,7 @@ function controlo(c, valor) {
     const opcoes = c.opcoes.map(([v, t]) => h("option", { value: v, selected: String(v) === String(valor ?? c.opcoes[0]?.[0]) }, t));
     return h("select", { id, required: c.obrigatorio }, opcoes);
   }
-  if (c.tipo === "textarea") return h("textarea", { id, rows: 3, value: valor ?? "" });
+  if (c.tipo === "textarea") return h("textarea", { id, rows: c.linhas || 3, value: valor ?? "", required: c.obrigatorio });
   if (c.tipo === "checkbox") return h("input", { id, type: "checkbox", checked: Boolean(valor) });
   if (c.tipo === "checks") {
     const marcados = new Set(valor || []);

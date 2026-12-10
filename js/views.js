@@ -31,6 +31,8 @@ export function formCliente(c, cliente) {
     campos: [
       { nome: "nome", rotulo: "Empresa ou nome", obrigatorio: true, largo: true },
       { nome: "estado", rotulo: "Estado", tipo: "select", opcoes: Object.entries(CLIENTE) },
+      ...(c.d.emailsAtivos ? [{ nome: "entidade", rotulo: "Tipo", tipo: "select", opcoes: [["", "Por definir"], ["empresa", "Empresa"], ["individual", "Pessoa singular"]],
+        ajuda: "Avisa-te antes de enviar emails comerciais a pessoas singulares." }] : []),
       { nome: "nif", rotulo: "NIF" },
       { nome: "website", rotulo: "Website", tipo: "url" },
       { nome: "origem", rotulo: "Como chegou até nós" },
@@ -61,6 +63,7 @@ function formContacto(c, clienteId, contacto) {
       { nome: "email", rotulo: "Email", tipo: "email" },
       { nome: "telefone", rotulo: "Telefone", tipo: "tel" },
       { nome: "principal", rotulo: "Contacto principal", tipo: "checkbox" },
+      ...(c.d.emailsAtivos ? [{ nome: "nao_contactar", rotulo: "Não contactar por email", tipo: "checkbox", ajuda: "Bloqueia o envio de emails a este contacto." }] : []),
     ],
     guardar: (dados) => c.acoes.guardar("contactos", { ...dados, cliente_id: clienteId }, contacto?.id),
     apagar: contacto && (() => c.acoes.apagar("contactos", contacto.id, `Apagar o contacto ${contacto.nome}?`)),
@@ -177,9 +180,27 @@ function tabelaPagamentos(c, lista, vazio, comCliente = true) {
   }), vazio);
 }
 
+export const EMAIL = { enviado: "Enviado", falhou: "Falhou", a_enviar: "A enviar", por_confirmar: "Por confirmar" };
+
+/** Os emails enviados (ou tentados), do mais recente para o mais antigo quando a lista já vem ordenada. */
+export function tabelaEmails(c, lista, vazio, comCliente = true) {
+  return tabela(
+    [{ titulo: "Data" }, ...(comCliente ? [{ titulo: "Cliente" }] : []), { titulo: "Para" }, { titulo: "Assunto" }, { titulo: "Estado" }],
+    lista.map((e) => {
+      const estado = L.estadoEmail(e);
+      return { celulas: [
+        dataPT(e.criado_em),
+        ...(comCliente ? [ligacaoCliente(achar(c.d.clientes, e.cliente_id))] : []),
+        h("span", null, e.para_nome || e.para, e.para_nome ? h("small", null, ` ${e.para}`) : null),
+        h("a", { href: `/emails/${e.id}`, class: "forte" }, e.assunto),
+        estadoTag(estado, EMAIL[estado]),
+      ] };
+    }), vazio);
+}
+
 export const cabecalho = (titulo, ...acoes) => h("header", { class: "topo" }, h("h1", null, titulo), h("div", { class: "topo__acoes" }, acoes));
 /** Painel: cabeçalho com título e ação, depois o conteúdo encostado às bordas. */
-const seccao = (titulo, acao, ...conteudo) => h("section", { class: "painel" }, h("header", { class: "painel__topo" }, h("h2", null, titulo), acao), ...conteudo);
+export const seccao = (titulo, acao, ...conteudo) => h("section", { class: "painel" }, h("header", { class: "painel__topo" }, h("h2", null, titulo), acao), ...conteudo);
 /** Faixa de subtítulo dentro de um painel que tem mais do que uma tabela. */
 const sub = (titulo, acao) => h("div", { class: "painel__sub" }, h("h4", null, titulo), acao);
 const painelVazio = (texto) => h("div", { class: "painel" }, h("p", { class: "vazio" }, texto));
@@ -304,11 +325,20 @@ export function cliente(c, id) {
     seccao("Contactos", botao("Adicionar contacto", () => formContacto(c, id), "btn--linha"),
       tabela([{ titulo: "Nome" }, { titulo: "Cargo" }, { titulo: "Email" }, { titulo: "Telefone" }],
         contactos.map((k) => ({ celulas: [
-          h("span", null, botao(k.nome, () => formContacto(c, id, k), "btn--texto btn--item"), k.principal ? h("small", null, " principal") : null),
+          h("span", null, botao(k.nome, () => formContacto(c, id, k), "btn--texto btn--item"), k.principal ? h("small", null, " principal") : null,
+            k.nao_contactar ? h("small", null, " não contactar") : null),
           k.cargo || "",
           k.email ? h("a", { href: `mailto:${k.email}` }, k.email) : "",
           k.telefone ? h("a", { href: `tel:${k.telefone.replace(/\s/g, "")}` }, k.telefone) : "",
         ] })), "Sem contactos.")),
+    c.d.emailsAtivos ? seccao("Emails",
+      botao("Escrever email", () => {
+        c.estado.rascunho = null;
+        c.estado.contactoInicial = contactos.find((k) => k.email && !k.nao_contactar)?.id || null;
+        c.acoes.ir("/emails/novo");
+      }, "btn--linha"),
+      tabelaEmails(c, c.d.emails.filter((e) => e.cliente_id === id).sort((a, b) => b.criado_em.localeCompare(a.criado_em)),
+        "Ainda não enviaste emails a este cliente.", false)) : null,
     h("section", { class: "grupo" },
       h("header", { class: "grupo__topo" }, h("h2", null, "Projetos"), botao("Novo projeto", () => formProjeto(c, id), "btn--cheio")),
       projetos.length ? null : painelVazio("Sem projetos. Crie um para poder fazer propostas."),
@@ -465,7 +495,27 @@ function formServico(c, servico) {
   });
 }
 
+function formRemetente(c) {
+  formulario({
+    titulo: "Remetente dos emails",
+    valores: c.d.remetente || {},
+    campos: [
+      { nome: "designacao", rotulo: "Designação legal", largo: true, ajuda: "Como aparece nas faturas. Vai no rodapé de cada email." },
+      { nome: "nif", rotulo: "NIF" },
+      { nome: "morada", rotulo: "Morada (opcional)" },
+      { nome: "assina_nome", rotulo: "Nome de quem assina (opcional)" },
+      { nome: "assina_cargo", rotulo: "Cargo (opcional)" },
+      { nome: "telefone", rotulo: "Telefone (opcional)", tipo: "tel" },
+      { nome: "website", rotulo: "Site (opcional)" },
+      { nome: "texto_remocao", rotulo: "Texto de remoção", tipo: "textarea", largo: true,
+        ajuda: "Vazio: «Se não quiser receber mais emails nossos, responda a esta mensagem com \"remover\".»" },
+    ],
+    guardar: (dados) => c.acoes.guardarRemetente(dados),
+  });
+}
+
 export function definicoes(c) {
+  const r = c.d.remetente || {};
   return [
     cabecalho("Definições"),
     seccao("Serviços", botao("Novo serviço", () => formServico(c), "btn--linha"),
@@ -475,6 +525,14 @@ export function definicoes(c) {
           s.ativo ? "Sim" : "Não",
           c.d.projetos.filter((p) => p.servicos.includes(s.id)).length,
         ] })), "Sem serviços.")),
+    c.d.emailsAtivos ? seccao("Remetente dos emails", botao("Editar", () => formRemetente(c), "btn--linha"),
+      h("dl", { class: "ficha painel__corpo" }, [
+        ["Designação legal", r.designacao], ["NIF", r.nif], ["Morada", r.morada],
+        ["Assina", [r.assina_nome, r.assina_cargo].filter(Boolean).join(", ")], ["Telefone", r.telefone], ["Site", r.website],
+      ].map(([t, v]) => h("div", null, h("dt", null, t), h("dd", null, v || h("span", { class: "nota" }, "Por preencher"))))),
+      h("p", { class: "painel__rodape nota" }, r.designacao && r.nif
+        ? "O email sai da caixa definida no Supabase (segredo MS_MAILBOX)."
+        : "Sem a designação e o NIF o painel não envia emails: vão no rodapé de todos.")) : null,
     seccao("Cópia de segurança", null,
       h("p", { class: "painel__corpo nota" }, "Ficheiros CSV que abrem no Excel ou no Numbers. Contêm dados pessoais: guarde-os num local seguro."),
       h("div", { class: "painel__rodape" }, Object.keys(EXPORTAR).map((n) => botao(`Exportar ${n}`, () => exportar(c, n), "btn--linha")))),

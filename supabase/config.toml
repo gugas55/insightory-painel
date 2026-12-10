@@ -1,0 +1,7 @@
+# Só o necessário para fazer o deploy da função (supabase functions deploy enviar-email).
+project_id = "lbqlekwqylwaasleedgj"
+
+# A função verifica por si a sessão e se quem pede é admin (handler.js), e trata o pedido de
+# verificação CORS do navegador, que não leva sessão.
+[functions.enviar-email]
+verify_jwt = false

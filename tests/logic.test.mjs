@@ -194,3 +194,42 @@ test("o 404.html é igual ao index.html, para os endereços sem # abrirem no Git
   const ler = (f) => readFile(new URL(`../${f}`, import.meta.url), "utf8");
   assert.equal(await ler("404.html"), await ler("index.html"));
 });
+
+const sem = (texto) => texto.replace(/\s/g, " "); // o formato português usa espaços de não quebra
+
+test("preencherVariaveis troca o que sabe e deixa visível o que não sabe", () => {
+  const v = { contacto: "Rita Exemplo", cliente: "Hotel Exemplo Mar", proposta: "Website novo", valor: "", proximo_passo: undefined };
+  assert.equal(
+    L.preencherVariaveis("Olá {{contacto}}, sobre {{ proposta }} do {{cliente}}: {{valor}} {{proximo_passo}} {{desconhecida}}", v),
+    "Olá Rita Exemplo, sobre Website novo do Hotel Exemplo Mar: {{valor}} {{proximo_passo}} {{desconhecida}}");
+  assert.equal(L.preencherVariaveis(null, v), "");
+});
+
+test("variaveisEmFalta lista cada campo uma só vez", () => {
+  assert.deepEqual(L.variaveisEmFalta("Olá {{contacto}}", "{{valor}} e {{valor}}", null, "{{ Mal }}"), ["{{contacto}}", "{{valor}}", "{{ Mal }}"]);
+  assert.deepEqual(L.variaveisEmFalta("Tudo preenchido", ""), []);
+});
+
+test("valorParaEmail: valor único, mensalidade ou os dois, sempre sem IVA", () => {
+  assert.equal(sem(L.valorParaEmail(proposta({ valor_unico: 1200, valor_mensal: 150 }))), "1 200,00 € + 150,00 €/mês + IVA");
+  assert.equal(sem(L.valorParaEmail(proposta({ valor_unico: 1800 }))), "1 800,00 € + IVA");
+  assert.equal(sem(L.valorParaEmail(proposta({ valor_mensal: 250 }))), "250,00 €/mês + IVA");
+  assert.equal(L.valorParaEmail(proposta()), "");
+});
+
+test("paraModelo devolve os nomes a campos, só quando são palavras inteiras", () => {
+  const v = { contacto: "Rita Exemplo", cliente: "Mar", proposta: "Website novo" };
+  assert.equal(
+    L.paraModelo("Olá Rita Exemplo, a proposta Website novo para o Mar. Marketing não muda.", v),
+    "Olá {{contacto}}, a proposta {{proposta}} para o {{cliente}}. Marketing não muda.");
+  assert.equal(L.paraModelo("Sem nada", {}), "Sem nada");
+  assert.equal(L.paraModelo(null, v), "");
+});
+
+test("estadoEmail: um pendente com mais de 2 minutos fica por confirmar", () => {
+  const agora = Date.parse("2026-12-08T12:00:00Z");
+  assert.equal(L.estadoEmail({ estado: "enviado", criado_em: "2026-12-08T11:00:00Z" }, agora), "enviado");
+  assert.equal(L.estadoEmail({ estado: "falhou", criado_em: "2026-12-08T11:00:00Z" }, agora), "falhou");
+  assert.equal(L.estadoEmail({ estado: "pendente", criado_em: "2026-12-08T11:59:00Z" }, agora), "a_enviar");
+  assert.equal(L.estadoEmail({ estado: "pendente", criado_em: "2026-12-08T11:57:00Z" }, agora), "por_confirmar");
+});

@@ -1,0 +1,79 @@
+-- Emails comerciais do painel.
+-- Colar no SQL Editor do projeto Supabase do Website HS e carregar em "Run", depois de sql/painel.sql.
+-- Pode correr-se mais do que uma vez. Só mexe em objetos do painel.
+-- O registo de envios (painel_emails) só se lê no painel: quem o escreve é a função enviar-email, com a chave de serviço.
+
+-- uma só linha, com os dados que vão no rodapé e na assinatura dos emails
+create table if not exists public.painel_remetente (
+  id            boolean primary key default true check (id),
+  designacao    text,
+  nif           text,
+  morada        text,
+  assina_nome   text,
+  assina_cargo  text,
+  telefone      text,
+  website       text,
+  texto_remocao text,
+  atualizado_em timestamptz not null default now()
+);
+insert into public.painel_remetente (id) values (true) on conflict do nothing;
+
+create table if not exists public.painel_modelos (
+  id          uuid primary key default gen_random_uuid(),
+  nome        text not null,
+  assunto     text not null,
+  corpo       text not null,
+  botao_texto text,
+  botao_url   text,
+  criado_em   timestamptz not null default now()
+);
+
+-- guarda uma cópia do endereço e do texto: o histórico sobrevive a apagar o contacto ou o cliente
+create table if not exists public.painel_emails (
+  id          uuid primary key default gen_random_uuid(),
+  chave       uuid not null unique, -- gerada no ecrã: um duplo clique não envia duas vezes
+  cliente_id  uuid references public.painel_clientes (id) on delete set null,
+  contacto_id uuid references public.painel_contactos (id) on delete set null,
+  proposta_id uuid references public.painel_propostas (id) on delete set null,
+  para        text not null,
+  para_nome   text,
+  assunto     text not null,
+  corpo       text not null,
+  botao_texto text,
+  botao_url   text,
+  estado      text not null default 'pendente' check (estado in ('pendente', 'enviado', 'falhou')),
+  erro        text,
+  enviado_por uuid references auth.users (id) on delete set null,
+  criado_em   timestamptz not null default now(),
+  enviado_em  timestamptz
+);
+
+create index if not exists painel_emails_cliente_idx on public.painel_emails (cliente_id, criado_em desc);
+create index if not exists painel_emails_criado_idx on public.painel_emails (criado_em desc);
+
+alter table public.painel_contactos add column if not exists nao_contactar boolean not null default false;
+alter table public.painel_clientes add column if not exists entidade text check (entidade in ('empresa', 'individual'));
+
+-- remetente: só admins; a linha única não se apaga
+alter table public.painel_remetente enable row level security;
+drop policy if exists "painel admins" on public.painel_remetente;
+create policy "painel admins" on public.painel_remetente for all to authenticated
+  using ((select public.painel_is_admin())) with check ((select public.painel_is_admin()));
+revoke all on public.painel_remetente from anon, authenticated;
+grant select, insert, update on public.painel_remetente to authenticated;
+
+-- modelos: só admins
+alter table public.painel_modelos enable row level security;
+drop policy if exists "painel admins" on public.painel_modelos;
+create policy "painel admins" on public.painel_modelos for all to authenticated
+  using ((select public.painel_is_admin())) with check ((select public.painel_is_admin()));
+revoke all on public.painel_modelos from anon;
+grant select, insert, update, delete on public.painel_modelos to authenticated;
+
+-- registo de envios: os admins só leem
+alter table public.painel_emails enable row level security;
+drop policy if exists "painel admins leem" on public.painel_emails;
+create policy "painel admins leem" on public.painel_emails for select to authenticated
+  using ((select public.painel_is_admin()));
+revoke all on public.painel_emails from anon, authenticated;
+grant select on public.painel_emails to authenticated;

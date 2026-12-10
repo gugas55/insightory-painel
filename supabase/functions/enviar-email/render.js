@@ -1,0 +1,101 @@
+// Valida o conteúdo do email e monta o HTML. JavaScript puro, sem Deno nem DOM:
+// corre na função (Deno) e nos testes (Node). O layout vive aqui, num só sítio.
+
+export const LIMITES = { assunto: 150, corpo: 5000, botaoTexto: 40, botaoUrl: 500 };
+export const TEXTO_REMOCAO_PADRAO = 'Se não quiser receber mais emails nossos, responda a esta mensagem com "remover".';
+
+/** Erro de quem pediu (dados em falta ou inválidos). `estado` é o código HTTP a devolver. */
+export class ErroPedido extends Error {
+  constructor(mensagem, estado = 400) {
+    super(mensagem);
+    this.name = "ErroPedido";
+    this.estado = estado;
+  }
+}
+
+const CAMPO_POR_PREENCHER = /\{\{[^{}]*\}\}/;
+const limpo = (valor) => (typeof valor === "string" ? valor.replace(/\r\n?/g, "\n").trim() : "");
+
+export const escapar = (texto) =>
+  String(texto).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+/** Confirma e limpa o que veio do pedido. `permitirCampos`: na pré-visualização os {{campos}} ainda podem estar por preencher. */
+export function validarConteudo(pedido, { permitirCampos = false } = {}) {
+  const assunto = limpo(pedido?.assunto);
+  const corpo = limpo(pedido?.corpo);
+  const botaoTexto = limpo(pedido?.botao_texto);
+  const botaoUrl = limpo(pedido?.botao_url);
+
+  if (!assunto) throw new ErroPedido("Falta o assunto.");
+  if (/[\n\r\u2028\u2029]/.test(assunto)) throw new ErroPedido("O assunto não pode ter quebras de linha.");
+  if (assunto.length > LIMITES.assunto) throw new ErroPedido(`O assunto passa dos ${LIMITES.assunto} caracteres.`);
+  if (!corpo) throw new ErroPedido("Falta o texto do email.");
+  if (corpo.length > LIMITES.corpo) throw new ErroPedido(`O texto passa dos ${LIMITES.corpo} caracteres.`);
+
+  let botao = null;
+  if (botaoTexto || botaoUrl) {
+    if (!botaoTexto || !botaoUrl) throw new ErroPedido("O botão precisa de texto e de endereço.");
+    if (botaoTexto.length > LIMITES.botaoTexto) throw new ErroPedido(`O texto do botão passa dos ${LIMITES.botaoTexto} caracteres.`);
+    if (botaoUrl.length > LIMITES.botaoUrl) throw new ErroPedido(`O endereço do botão passa dos ${LIMITES.botaoUrl} caracteres.`);
+    let url;
+    try {
+      url = new URL(botaoUrl);
+    } catch {
+      throw new ErroPedido("O endereço do botão não é válido.");
+    }
+    if (url.protocol !== "https:" || url.username || url.password) throw new ErroPedido("O endereço do botão tem de começar por https://");
+    botao = { texto: botaoTexto, url: url.href };
+  }
+
+  if (!permitirCampos && CAMPO_POR_PREENCHER.test([assunto, corpo, botaoTexto, botaoUrl].join("\n"))) {
+    throw new ErroPedido("Há campos {{…}} por preencher no assunto ou no texto.");
+  }
+  return { assunto, corpo, botao };
+}
+
+/** A designação e o NIF vão no rodapé de todos os emails: sem eles não se envia. */
+export function validarRemetente(remetente) {
+  if (!limpo(remetente?.designacao) || !limpo(remetente?.nif)) {
+    throw new ErroPedido("Preenche a designação e o NIF em Definições (Remetente dos emails) para poder enviar.", 422);
+  }
+}
+
+// Tipografia de sistema: o Outlook ignora as fontes web.
+const FONTE = "'Helvetica Neue',Helvetica,Arial,sans-serif";
+
+const paragrafos = (corpo) =>
+  corpo.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
+    .map((p) => `<p style="margin:0 0 16px 0;">${escapar(p).replace(/\n/g, "<br>")}</p>`).join("");
+
+function assinatura(r) {
+  const linhas = [
+    limpo(r.assina_nome) && `<strong style="color:#0b0c0f;">${escapar(limpo(r.assina_nome))}</strong>`,
+    limpo(r.assina_cargo) && escapar(limpo(r.assina_cargo)),
+    [limpo(r.telefone), limpo(r.website)].filter(Boolean).map(escapar).join(" &middot; "),
+  ].filter(Boolean);
+  if (!linhas.length) return "";
+  return `<tr><td style="padding:8px 32px 32px 32px;font-family:${FONTE};font-size:14px;line-height:1.5;color:#5f5f65;"><div style="border-top:1px solid #e6e6ea;padding-top:16px;">${linhas.join("<br>")}</div></td></tr>`;
+}
+
+function rodape(r) {
+  const identificacao = [limpo(r.designacao), limpo(r.nif) && `NIF ${limpo(r.nif)}`, limpo(r.morada)].filter(Boolean).map(escapar).join(" &middot; ");
+  const remocao = escapar(limpo(r.texto_remocao) || TEXTO_REMOCAO_PADRAO);
+  return `<tr><td style="background:#f8f8fa;border-top:1px solid #e6e6ea;padding:20px 32px;font-family:${FONTE};font-size:12px;line-height:1.5;color:#5f5f65;">${identificacao ? `${identificacao}<br>` : ""}${remocao}</td></tr>`;
+}
+
+/** Uma coluna de 600 px, tabelas e estilos em linha. `logo`: {src, largura, altura}; `cid:logo` no envio, `data:` na pré-visualização. */
+export function montarHtml({ assunto, corpo, botao }, remetente, logo) {
+  const r = remetente || {};
+  const botaoHtml = botao
+    ? `<tr><td style="padding:8px 32px 24px 32px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#0b0c0f" style="background:#0b0c0f;"><a href="${escapar(botao.url)}" style="display:inline-block;padding:14px 28px;font-family:${FONTE};font-size:15px;font-weight:600;line-height:1;color:#ffffff;text-decoration:none;">${escapar(botao.texto)}</a></td></tr></table></td></tr>`
+    : "";
+  return `<!doctype html>
+<html lang="pt-PT"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapar(assunto)}</title></head>
+<body style="margin:0;padding:0;background:#f3f3f5;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f3f5;"><tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;">
+<tr><td style="background:#0b0c0f;padding:20px 32px;"><img src="${escapar(logo.src)}" width="${logo.largura}" height="${logo.altura}" alt="Insightory.Lab" style="display:block;border:0;width:${logo.largura}px;max-width:100%;height:auto;"></td></tr>
+<tr><td style="padding:32px 32px 16px 32px;font-family:${FONTE};font-size:16px;line-height:1.6;color:#0b0c0f;">${paragrafos(corpo)}</td></tr>
+${botaoHtml}${assinatura(r)}${rodape(r)}
+</table></td></tr></table></body></html>`;
+}

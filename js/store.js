@@ -7,6 +7,7 @@ const PAGINA = 1000;
 const SEM_ACESSO = "Esta conta não tem acesso ao painel.";
 const DEPOSITO = "painel-faturas";
 const SEM_CUSTOS = "Os custos ainda não estão ativos na base de dados (correr sql/custos.sql).";
+const SEM_EMAILS = "Os emails ainda não estão ativos na base de dados (correr sql/emails.sql).";
 const pasta = (tabela, id) => (tabela === "custos" ? `custos/${id}` : id);
 
 /** Nome do ficheiro sem acentos nem símbolos, para servir de caminho no depósito. */
@@ -17,6 +18,7 @@ function mensagem(erro) {
   if (/invalid login credentials/i.test(texto)) return "Email ou palavra-passe errados.";
   if (/failed to fetch|network/i.test(texto)) return "Sem ligação ao servidor. Verifique a internet e tente outra vez.";
   if (/painel_custos/i.test(texto) && /schema cache|does not exist/i.test(texto)) return SEM_CUSTOS;
+  if (/painel_(modelos|emails|remetente)/i.test(texto) && /schema cache|does not exist/i.test(texto)) return SEM_EMAILS;
   if (/fatura_|bucket not found|painel-faturas/i.test(texto)) return "As faturas ainda não estão ativas na base de dados (correr sql/faturas.sql).";
   if (/exceeded the maximum allowed size|payload too large/i.test(texto)) return "A fatura passa dos 10 MB.";
   if (/mime type/i.test(texto)) return "A fatura tem de ser PDF, PNG ou JPG.";
@@ -49,6 +51,18 @@ function storeSupabase({ url, chave }) {
     }
   };
 
+  /** Chama a função enviar-email. Os erros dela vêm em português no corpo; os do gateway são traduzidos aqui. */
+  const chamarEmail = async (corpo) => {
+    const { data, error } = await sb.functions.invoke("enviar-email", { body: corpo });
+    if (!error) return data;
+    const detalhe = await error.context?.json?.().catch(() => null);
+    if (detalhe?.erro) throw new Error(detalhe.erro);
+    if (detalhe?.code === "NOT_FOUND" || /not found/i.test(detalhe?.message || "")) {
+      throw new Error("A função de envio ainda não está instalada no Supabase (ver o README).");
+    }
+    throw new Error(mensagem(error));
+  };
+
   return {
     async sessao() {
       const { data } = await sb.auth.getSession();
@@ -76,7 +90,19 @@ function storeSupabase({ url, chave }) {
         if (erro.message !== SEM_CUSTOS) throw erro;
         custosAtivos = false;
       }
-      return { ...Object.fromEntries(TABELAS.map((nome, i) => [nome, listas[i]])), admins, custos, custosAtivos };
+      // os emails também são um acrescento: sem sql/emails.sql o resto do painel continua a funcionar
+      let modelos = [];
+      let emails = [];
+      let remetente = null;
+      let emailsAtivos = true;
+      try {
+        [modelos, emails] = await Promise.all([tudo("modelos"), tudo("emails")]);
+        remetente = ok(await t("remetente").select("*").maybeSingle());
+      } catch (erro) {
+        if (erro.message !== SEM_EMAILS) throw erro;
+        emailsAtivos = false;
+      }
+      return { ...Object.fromEntries(TABELAS.map((nome, i) => [nome, listas[i]])), admins, custos, custosAtivos, modelos, emails, remetente, emailsAtivos };
     },
     inserir: async (nome, linha) => ok(await t(nome).insert(linha).select().single()),
     atualizar: async (nome, id, alteracao) => ok(await t(nome).update(alteracao).eq("id", id).select().single()),
@@ -85,6 +111,12 @@ function storeSupabase({ url, chave }) {
     // parcelas repetidas são ignoradas, para dois admins ao mesmo tempo não duplicarem mensalidades
     inserirParcelas: async (linhas) =>
       linhas.length ? ok(await t("pagamentos").upsert(linhas, { onConflict: "proposta_id,tipo,parcela", ignoreDuplicates: true })) : null,
+
+    // a linha do remetente é única (id = true); o upsert cria-a se alguém a tiver apagado à mão
+    guardarRemetente: async (valores) => ok(await t("remetente").upsert({ id: true, ...valores, atualizado_em: new Date().toISOString() }).select().single()),
+    previsualizarEmail: (pedido) => chamarEmail({ acao: "pre-visualizar", ...pedido }),
+    enviarTeste: (pedido) => chamarEmail({ acao: "teste", ...pedido }),
+    enviarEmail: (pedido) => chamarEmail({ acao: "enviar", ...pedido }),
 
     /** Envia o ficheiro e só depois o liga ao pagamento; a fatura anterior, se houver, apaga-se no fim. */
     async anexarFatura(tabela, item, ficheiro) {
@@ -130,6 +162,11 @@ function dadosDemo() {
     { id: "k2", cliente_id: "c2", nome: "Paulo Exemplo", cargo: "Gerente", email: "paulo@exemplo.pt", telefone: "910 000 002", principal: true },
     { id: "k3", cliente_id: "c3", nome: "Marta Exemplo", cargo: "Proprietária", email: "marta@exemplo.pt", telefone: "910 000 003", principal: true },
   ];
+  // acrescentos dos emails: o tipo de cada cliente e um contacto que não quer receber emails
+  Object.assign(clientes[0], { entidade: "empresa" });
+  Object.assign(clientes[1], { entidade: "empresa" });
+  Object.assign(clientes[2], { entidade: "individual" });
+  contactos.forEach((k) => { k.nao_contactar = k.id === "k2"; });
   const projetos = [
     { id: "p1", cliente_id: "c1", nome: "Website e reservas", objetivo: "Reservas sem comissões.", estado: "em_curso", inicio: somaMeses(hoje, -3), fim: null, servicos: ["s2", "s5"], notas: null },
     { id: "p2", cliente_id: "c2", nome: "Marcações online", objetivo: "Agenda preenchida sem chamadas.", estado: "em_curso", inicio: somaMeses(hoje, -1), fim: null, servicos: ["s3", "s4"], notas: null },
@@ -166,7 +203,18 @@ function dadosDemo() {
   }
   custo(5, "Portátil", "equipamento", 1350, "Loja Exemplo");
   custo(2, "Visita ao cliente", "deslocacoes", 74, null, "p1");
-  return { servicos, clientes, contactos, projetos, propostas, pagamentos, metas, custos, custosAtivos: true, admins: [{ nome: "Demonstração", criado_em: hoje }] };
+  const modelos = [{
+    id: "t1", nome: "Seguimento de proposta (exemplo)", assunto: "{{proposta}}: alguma dúvida?",
+    corpo: "Olá {{contacto}},\n\nQueria saber se teve oportunidade de ver a proposta {{proposta}} ({{valor}}).\n\n{{proximo_passo}}",
+    botao_texto: null, botao_url: null, criado_em: `${somaDias(hoje, -30)}T09:00:00.000Z`,
+  }];
+  const emails = [{
+    id: "m1", chave: "demo-1", cliente_id: "c1", contacto_id: "k1", proposta_id: "q1", para: "rita@exemplo.pt", para_nome: "Rita Exemplo",
+    assunto: "Proposta do website novo", corpo: "Olá Rita Exemplo,\n\nSegue a proposta do website novo.\n\nQualquer dúvida, diga.",
+    botao_texto: null, botao_url: null, estado: "enviado", erro: null, criado_em: `${somaDias(hoje, -20)}T10:30:00.000Z`, enviado_em: `${somaDias(hoje, -20)}T10:30:02.000Z`,
+  }];
+  const remetente = { id: true, designacao: "Empresa de Demonstração, Lda.", nif: "500000000", morada: null, assina_nome: "Nome Exemplo", assina_cargo: "Fundador", telefone: "910 000 000", website: "exemplo.pt", texto_remocao: null };
+  return { servicos, clientes, contactos, projetos, propostas, pagamentos, metas, custos, custosAtivos: true, modelos, emails, remetente, emailsAtivos: true, admins: [{ nome: "Demonstração", criado_em: hoje }] };
 }
 
 // PDF mínimo, só para o modo de demonstração ter uma fatura que se possa abrir.
@@ -186,6 +234,19 @@ function storeMemoria() {
   }
   let contador = 0;
   const copia = (v) => JSON.parse(JSON.stringify(v));
+  /** As mesmas regras da função: conteúdo válido, contacto com email e que se pode contactar, remetente preenchido para enviar. */
+  const emailDemo = async (pedido, soPrevia) => {
+    const R = await import("../supabase/functions/enviar-email/render.js");
+    const L = await import("../supabase/functions/enviar-email/logo.js");
+    const conteudo = R.validarConteudo(pedido, { permitirCampos: soPrevia });
+    const contacto = dados.contactos.find((k) => k.id === pedido.contacto_id);
+    if (!contacto) throw new Error("O contacto não existe.");
+    if (!contacto.email) throw new Error("Este contacto não tem email.");
+    if (contacto.nao_contactar) throw new Error('Este contacto está marcado como "não contactar".');
+    if (!soPrevia) R.validarRemetente(dados.remetente);
+    const logo = { src: `data:image/png;base64,${L.LOGO_BASE64}`, largura: L.LOGO_LARGURA, altura: L.LOGO_ALTURA };
+    return { contacto, conteudo, previa: { html: R.montarHtml(conteudo, dados.remetente, logo), de: "geral@insightorylab.com" } };
+  };
   const inserir = async (nome, linha) => {
     const nova = { id: `${nome}-${(contador += 1)}`, ...linha };
     dados[nome].push(nova);
@@ -238,6 +299,23 @@ function storeMemoria() {
     },
     removerFicheiros: async (caminhos) => caminhos.forEach((c) => ficheiros.delete(c)),
     urlFatura: async (caminho) => URL.createObjectURL(ficheiros.get(caminho)),
+    guardarRemetente: async (valores) => { Object.assign(dados.remetente, valores); },
+    // na demonstração não há servidor: usa-se o mesmo gerador de HTML da função, carregado só aqui
+    previsualizarEmail: async (pedido) => (await emailDemo(pedido, true)).previa,
+    enviarTeste: async (pedido) => {
+      await emailDemo(pedido, false);
+      return { estado: "enviado", para: "demonstracao@localhost" };
+    },
+    async enviarEmail(pedido) {
+      const { contacto, conteudo } = await emailDemo(pedido, false);
+      dados.emails.push({
+        id: `m${dados.emails.length + 1}`, chave: pedido.chave, cliente_id: contacto.cliente_id, contacto_id: contacto.id, proposta_id: pedido.proposta_id || null,
+        para: contacto.email, para_nome: contacto.nome, assunto: conteudo.assunto, corpo: conteudo.corpo,
+        botao_texto: conteudo.botao?.texto ?? null, botao_url: conteudo.botao?.url ?? null,
+        estado: "enviado", erro: null, criado_em: new Date().toISOString(), enviado_em: new Date().toISOString(),
+      });
+      return { estado: "enviado" };
+    },
   };
 }
 

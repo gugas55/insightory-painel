@@ -238,3 +238,46 @@ function celula(valor) {
 }
 
 export const csv = (linhas, colunas) => [colunas.join(";"), ...linhas.map((l) => colunas.map((c) => celula(l[c])).join(";"))].join("\r\n");
+
+/* ---------- emails ---------- */
+
+export const VARIAVEIS_EMAIL = ["contacto", "cliente", "proposta", "valor", "proximo_passo"];
+const CAMPO = /\{\{\s*([a-z_]+)\s*\}\}/g;
+const QUALQUER_CAMPO = /\{\{[^{}]*\}\}/g;
+
+/** Troca {{contacto}}, {{cliente}}… pelo valor real. O que não tiver valor fica visível, para não sair um campo vazio. */
+export const preencherVariaveis = (texto, valores) =>
+  String(texto ?? "").replace(CAMPO, (inteiro, nome) => (valores[nome] ? String(valores[nome]) : inteiro));
+
+/** Os {{campos}} que ainda estão por preencher nos textos, cada um uma só vez. */
+export const variaveisEmFalta = (...textos) =>
+  [...new Set(textos.flatMap((t) => String(t ?? "").match(QUALQUER_CAMPO) || []))];
+
+// o mesmo formato de euros do resto do painel (ui.js)
+const eurosPT = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR", useGrouping: "always" });
+
+/** "1 200,00 € + 150,00 €/mês + IVA": os valores de uma proposta, sempre sem IVA. Vazio se não tiver valores. */
+export function valorParaEmail(p) {
+  const partes = [
+    Number(p.valor_unico) > 0 && eurosPT.format(Number(p.valor_unico)),
+    Number(p.valor_mensal) > 0 && `${eurosPT.format(Number(p.valor_mensal))}/mês`,
+  ].filter(Boolean);
+  return partes.length ? `${partes.join(" + ")} + IVA` : "";
+}
+
+const escaparRegex = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** O contrário de preencherVariaveis: o que no texto é o nome do contacto, do cliente… volta a ser {{contacto}}, {{cliente}}… */
+export function paraModelo(texto, valores) {
+  return Object.entries(valores)
+    .filter(([, valor]) => valor)
+    .sort((a, b) => String(b[1]).length - String(a[1]).length)
+    .reduce((t, [nome, valor]) =>
+      t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escaparRegex(String(valor))}(?![\\p{L}\\p{N}])`, "gu"), `{{${nome}}}`), String(texto ?? ""));
+}
+
+/** O estado a mostrar: um envio "pendente" há mais de 2 minutos ficou sem confirmação. */
+export function estadoEmail(email, agora = Date.now()) {
+  if (email.estado !== "pendente") return email.estado;
+  return agora - Date.parse(email.criado_em) > 2 * 60 * 1000 ? "por_confirmar" : "a_enviar";
+}

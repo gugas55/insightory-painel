@@ -5,10 +5,11 @@ import { h, aviso, confirmar, botao } from "./ui.js";
 import * as V from "./views.js";
 import { custos } from "./custos.js";
 import { analise } from "./analise.js";
+import { emails, paginaEmail } from "./emails.js";
 import { esconderDica } from "./graficos.js";
 
-const ECRAS = { inicio: "Início", clientes: "Clientes", propostas: "Propostas", pagamentos: "Pagamentos", custos: "Custos", analise: "Análise", metas: "Metas", definicoes: "Definições" };
-const VISTAS = { ...V, custos, analise };
+const ECRAS = { inicio: "Início", clientes: "Clientes", propostas: "Propostas", emails: "Emails", pagamentos: "Pagamentos", custos: "Custos", analise: "Análise", metas: "Metas", definicoes: "Definições" };
+const VISTAS = { ...V, custos, analise, emails };
 const caminho = (ecra) => (ecra === "inicio" ? "/" : `/${ecra}`);
 
 /** Muda de página sem recarregar; o "?demo" acompanha. */
@@ -101,6 +102,18 @@ async function guardarProposta(valores, antes) {
 const acoes = {
   desenhar: () => desenhar(),
   avisar: (texto) => aviso(texto),
+  ir,
+  guardarRemetente: (valores) => alterar(() => store.guardarRemetente(valores)),
+  previsualizarEmail: (pedido) => store.previsualizarEmail(pedido),
+  enviarTeste: (pedido) => store.enviarTeste(pedido),
+  /** Os erros chegam a quem chamou (aparecem no ecrã de envio). Bem ou mal sucedido, o registo do envio entra nos dados sem redesenhar. */
+  async enviarEmail(pedido) {
+    try {
+      return await store.enviarEmail(pedido);
+    } finally {
+      dados = await store.carregar().catch(() => dados);
+    }
+  },
   guardar: (tabela, valores, id) => alterar(() => (id ? store.atualizar(tabela, id, valores) : store.inserir(tabela, valores))),
   async novoCliente(valores, contacto) {
     let novo;
@@ -165,7 +178,7 @@ function desenhar() {
   const nome = ECRAS[ecra] ? ecra : "inicio";
   const c = contexto();
   esconderDica();
-  const conteudo = nome === "clientes" && id ? V.cliente(c, id) : VISTAS[nome](c);
+  const conteudo = nome === "clientes" && id ? V.cliente(c, id) : nome === "emails" && id ? paginaEmail(c, id) : VISTAS[nome](c);
   const principal = h("main", { class: "conteudo", id: "conteudo" }, conteudo);
   raiz.replaceChildren(
     h("header", { class: "barra-topo" },
