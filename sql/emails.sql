@@ -51,6 +51,8 @@ create table if not exists public.painel_emails (
   criado_em   timestamptz not null default now(),
   enviado_em  timestamptz
 );
+-- nome e tamanho dos anexos de cada envio ([{nome, tamanho}]); os ficheiros não se guardam
+alter table public.painel_emails add column if not exists anexos jsonb;
 
 create index if not exists painel_emails_cliente_idx on public.painel_emails (cliente_id, criado_em desc);
 create index if not exists painel_emails_criado_idx on public.painel_emails (criado_em desc);

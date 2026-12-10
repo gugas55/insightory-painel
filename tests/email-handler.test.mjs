@@ -257,3 +257,20 @@ test("erros inesperados devolvem 500 sem expor detalhes", async () => {
   assert.equal(r.estado, 500);
   assert.ok(!JSON.stringify(r.json).includes("segredo da base de dados"));
 });
+
+test("enviar: anexos seguem para a Microsoft e só o nome e o tamanho ficam no registo", async () => {
+  const { deps, enviados, emails } = criarDeps();
+  const r = await corre(pedido({ anexos: [{ nome: "Proposta.pdf", base64: "JVBERi0=" }] }), deps);
+  assert.equal(r.estado, 200);
+  assert.deepEqual(enviados[0].anexos, [{ nome: "Proposta.pdf", tipo: "application/pdf", base64: "JVBERi0=", tamanho: 5 }]);
+  assert.deepEqual(emails[0].anexos, [{ nome: "Proposta.pdf", tamanho: 5 }]);
+
+  const sem = criarDeps();
+  await corre(pedido(), sem.deps);
+  assert.equal("anexos" in sem.emails[0], false); // sem anexos não se escreve a coluna
+
+  const mau = criarDeps();
+  const recusa = await corre(pedido({ anexos: [{ nome: "programa.exe", base64: "AAAA" }] }), mau.deps);
+  assert.equal(recusa.estado, 400);
+  assert.equal(mau.enviados.length + mau.emails.length, 0);
+});

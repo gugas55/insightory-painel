@@ -277,6 +277,17 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .previsao__assunto[hidden] { display: none; }
 .compor .nota:empty { display: none; }
 .compor .painel__topo select { width: auto; min-width: 0; }
+.compor p.erro.campo:empty { display: none; }
+.compor p.erro.campo { margin: calc(var(--e2) * -1) 0 0; }
+.compor input[type="file"] { padding: var(--e2); font: inherit; font-size: 14px; }
+.anexos { list-style: none; margin: var(--e2) 0 0; padding: 0; }
+.anexos:empty { display: none; }
+.anexos li { display: flex; align-items: baseline; gap: var(--e3); padding: var(--e2) 0; border-top: 1px solid var(--linha); }
+.anexos__nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.anexos small { color: var(--suave); white-space: nowrap; }
+.anexos__remover { margin-left: auto; background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--suave); text-decoration: underline; cursor: pointer; }
+.anexos__remover:hover { color: var(--tinta); }
+.previsao__anexos { margin-top: var(--e1, 4px); font-weight: 400; overflow-wrap: anywhere; }
 .email__texto { white-space: pre-line; overflow-wrap: anywhere; max-width: 68ch; }
 @media (max-width: 1100px) {
   .compor { grid-template-columns: 1fr; }

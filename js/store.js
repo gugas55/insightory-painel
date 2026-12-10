@@ -239,13 +239,14 @@ function storeMemoria() {
     const R = await import("../supabase/functions/enviar-email/render.js");
     const L = await import("../supabase/functions/enviar-email/logo.js");
     const conteudo = R.validarConteudo(pedido, { permitirCampos: soPrevia });
+    const anexos = R.validarAnexos(pedido.anexos);
     const contacto = dados.contactos.find((k) => k.id === pedido.contacto_id);
     if (!contacto) throw new Error("O contacto não existe.");
     if (!contacto.email) throw new Error("Este contacto não tem email.");
     if (contacto.nao_contactar) throw new Error('Este contacto está marcado como "não contactar".');
     if (!soPrevia) R.validarRemetente(dados.remetente);
     const logo = { ...L.MARCAS[conteudo.marca], src: `data:image/png;base64,${L.MARCAS[conteudo.marca].base64}` };
-    return { contacto, conteudo, previa: { html: R.montarHtml(conteudo, dados.remetente, logo), de: "geral@insightorylab.com" } };
+    return { contacto, conteudo, anexos, previa: { html: R.montarHtml(conteudo, dados.remetente, logo), de: "geral@insightorylab.com" } };
   };
   const inserir = async (nome, linha) => {
     const nova = { id: `${nome}-${(contador += 1)}`, ...linha };
@@ -307,11 +308,12 @@ function storeMemoria() {
       return { estado: "enviado", para: "demonstracao@localhost" };
     },
     async enviarEmail(pedido) {
-      const { contacto, conteudo } = await emailDemo(pedido, false);
+      const { contacto, conteudo, anexos } = await emailDemo(pedido, false);
       dados.emails.push({
         id: `m${dados.emails.length + 1}`, chave: pedido.chave, cliente_id: contacto.cliente_id, contacto_id: contacto.id, proposta_id: pedido.proposta_id || null,
         para: contacto.email, para_nome: contacto.nome, assunto: conteudo.assunto, corpo: conteudo.corpo,
         botao_texto: conteudo.botao?.texto ?? null, botao_url: conteudo.botao?.url ?? null,
+        anexos: anexos.length ? anexos.map(({ nome, tamanho }) => ({ nome, tamanho })) : null,
         estado: "enviado", erro: null, criado_em: new Date().toISOString(), enviado_em: new Date().toISOString(),
       });
       return { estado: "enviado" };

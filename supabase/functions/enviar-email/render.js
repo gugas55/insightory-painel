@@ -6,6 +6,20 @@ export const LIMITES = { assunto: 150, corpo: 5000, botaoTexto: 40, botaoUrl: 50
 export const MARCAS_EMAIL = ["insightory", "hotelsolutions"];
 export const TEXTO_REMOCAO_PADRAO = 'Se não quiser receber mais emails nossos, responda a esta mensagem com "remover".';
 
+/** Anexos: o pedido à Microsoft (sendMail) não pode passar de 4 MB e o base64 cresce um terço; daí 2,5 MB no total. */
+export const LIMITES_ANEXOS = { quantos: 5, total: 2_500_000, nome: 120 };
+/** Só documentos e imagens. O tipo vem da extensão, não do que o navegador diz. */
+export const TIPOS_ANEXO = {
+  pdf: "application/pdf", doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  odt: "application/vnd.oasis.opendocument.text", ods: "application/vnd.oasis.opendocument.spreadsheet", odp: "application/vnd.oasis.opendocument.presentation",
+  txt: "text/plain", csv: "text/csv", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+};
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+export const tamanhoBase64 = (b64) => (b64.length * 3) / 4 - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
+export const formatarTamanho = (bytes) => (bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toLocaleString("pt-PT", { maximumFractionDigits: 1 })} MB`);
+
 /** Erro de quem pediu (dados em falta ou inválidos). `estado` é o código HTTP a devolver. */
 export class ErroPedido extends Error {
   constructor(mensagem, estado = 400) {
@@ -57,6 +71,27 @@ export function validarConteudo(pedido, { permitirCampos = false } = {}) {
   return { assunto, corpo, botao, marca };
 }
 
+/** Confirma os anexos: quantos, tipo, nome e tamanho. Devolve [{nome, tipo, base64, tamanho}]. */
+export function validarAnexos(lista) {
+  if (lista === undefined || lista === null) return [];
+  if (!Array.isArray(lista)) throw new ErroPedido("Os anexos não são válidos.");
+  if (lista.length > LIMITES_ANEXOS.quantos) throw new ErroPedido(`No máximo ${LIMITES_ANEXOS.quantos} anexos por email.`);
+  let total = 0;
+  const anexos = lista.map((a) => {
+    const nome = limpo(a?.nome).replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "_");
+    const base64 = typeof a?.base64 === "string" ? a.base64 : "";
+    const extensao = nome.includes(".") ? nome.split(".").pop().toLowerCase() : "";
+    if (!nome || nome.length > LIMITES_ANEXOS.nome) throw new ErroPedido(`O nome do anexo tem de ter entre 1 e ${LIMITES_ANEXOS.nome} caracteres.`);
+    if (!Object.hasOwn(TIPOS_ANEXO, extensao)) throw new ErroPedido(`"${nome}": só se anexam PDF, Word, Excel, PowerPoint, OpenDocument, texto, CSV, PNG e JPG.`);
+    if (!base64 || base64.length % 4 || !BASE64.test(base64)) throw new ErroPedido(`"${nome}" não se conseguiu ler.`);
+    const tamanho = tamanhoBase64(base64);
+    total += tamanho;
+    return { nome, tipo: TIPOS_ANEXO[extensao], base64, tamanho };
+  });
+  if (total > LIMITES_ANEXOS.total) throw new ErroPedido(`Os anexos passam de ${formatarTamanho(LIMITES_ANEXOS.total)} no total (têm ${formatarTamanho(total)}).`);
+  return anexos;
+}
+
 /** A designação e o NIF vão no rodapé de todos os emails: sem eles não se envia. */
 export function validarRemetente(remetente) {
   if (!limpo(remetente?.designacao) || !limpo(remetente?.nif)) {
@@ -84,7 +119,7 @@ function assinatura(r) {
 function rodape(r) {
   const identificacao = [limpo(r.designacao), limpo(r.nif) && `NIF ${limpo(r.nif)}`, limpo(r.morada)].filter(Boolean).map(escapar).join(" &middot; ");
   const remocao = escapar(limpo(r.texto_remocao) || TEXTO_REMOCAO_PADRAO);
-  return `<tr><td style="background:#f8f8fa;border-top:1px solid #e6e6ea;padding:20px 32px;font-family:${FONTE};font-size:12px;line-height:1.5;color:#5f5f65;">${identificacao ? `${identificacao}<br>` : ""}${remocao}</td></tr>`;
+  return `<tr><td style="background:#f8f8fa;border-top:1px solid #e6e6ea;border-radius:0 0 12px 12px;padding:20px 32px;font-family:${FONTE};font-size:12px;line-height:1.5;color:#5f5f65;">${identificacao ? `${identificacao}<br>` : ""}${remocao}</td></tr>`;
 }
 
 /** Uma coluna de 600 px, tabelas e estilos em linha. `logo`: {src, largura, altura, nome, cor}; `cid:logo` no envio,
@@ -99,8 +134,8 @@ export function montarHtml({ assunto, corpo, botao }, remetente, logo) {
 <html lang="pt-PT"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapar(assunto)}</title></head>
 <body style="margin:0;padding:0;background:#f3f3f5;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f3f5;"><tr><td align="center" style="padding:24px 12px;">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;">
-<tr><td bgcolor="${cor}" style="background:${cor};padding:20px 32px;"><img src="${escapar(logo.src)}" width="${logo.largura}" height="${logo.altura}" alt="${escapar(logo.nome || "Insightory.Lab")}" style="display:block;border:0;width:${logo.largura}px;max-width:100%;height:auto;"></td></tr>
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;border-collapse:separate;">
+<tr><td bgcolor="${cor}" style="background:${cor};padding:20px 32px;border-radius:12px 12px 0 0;"><img src="${escapar(logo.src)}" width="${logo.largura}" height="${logo.altura}" alt="${escapar(logo.nome || "Insightory.Lab")}" style="display:block;border:0;width:${logo.largura}px;max-width:100%;height:auto;"></td></tr>
 <tr><td style="padding:32px 32px 16px 32px;font-family:${FONTE};font-size:16px;line-height:1.6;color:#0b0c0f;">${paragrafos(corpo)}</td></tr>
 ${botaoHtml}${assinatura(r)}${rodape(r)}
 </table></td></tr></table></body></html>`;

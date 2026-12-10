@@ -3,12 +3,13 @@
 import * as L from "./logic.js";
 import { h, botao, confirmar, tabela } from "./ui.js";
 import { cabecalho, seccao, tabelaEmails, EMAIL } from "./views.js";
+import { validarConteudo, validarAnexos, formatarTamanho, TIPOS_ANEXO, LIMITES_ANEXOS } from "../supabase/functions/enviar-email/render.js";
 
 /** As marcas com cabeçalho próprio no email (os logótipos estão em supabase/functions/enviar-email/logo.js). */
 const MARCAS_EMAIL = { insightory: "Insightory.Lab", hotelsolutions: "Hotel Solutions.Lab" };
 const achar = (lista, id) => lista.find((x) => x.id === id);
 const porNome = (a, b) => a.nome.localeCompare(b.nome, "pt");
-const novoRascunho = () => ({ contacto_id: "", proposta_id: "", modelo_id: "", assunto: "", corpo: "", botao_texto: "", botao_url: "", marca: "insightory", chave: crypto.randomUUID() });
+const novoRascunho = () => ({ contacto_id: "", proposta_id: "", modelo_id: "", assunto: "", corpo: "", botao_texto: "", botao_url: "", marca: "insightory", anexos: [], chave: crypto.randomUUID() });
 const inativo = () => [cabecalho("Emails"), h("section", { class: "painel" },
   h("p", { class: "vazio" }, "Os emails ainda não estão ativos na base de dados. Cole o ficheiro sql/emails.sql no SQL Editor do Supabase, carregue em Run e recarregue esta página."))];
 
@@ -26,7 +27,25 @@ async function htmlLocal(c, conteudo) {
 /** Enquanto o assunto ou o texto estão vazios, a pré-visualização mostra um exemplo no lugar deles:
  *  vê-se logo o cabeçalho, a assinatura e o rodapé, e o exemplo vai sendo trocado pelo que escreves. */
 const EXEMPLO = { assunto: "Assunto do email", corpo: "O texto que escreveres aparece aqui.\n\nCada linha em branco começa um parágrafo novo." };
-const comExemplo = (v) => ({ ...v, assunto: v.assunto?.trim() ? v.assunto : EXEMPLO.assunto, corpo: v.corpo?.trim() ? v.corpo : EXEMPLO.corpo });
+/** O que falta ou está errado no botão (null se não há botão ou está bem). As mesmas regras do servidor. */
+const problemaBotao = (texto, url) => {
+  if (!texto?.trim() && !url?.trim()) return null;
+  try { validarConteudo({ assunto: "x", corpo: "x", botao_texto: texto, botao_url: url }, { permitirCampos: true }); return null; } catch (falha) { return falha.message; }
+};
+/** Na pré-visualização um botão a meio aparece na mesma (com um endereço de exemplo); o aviso fica junto aos campos. */
+const comExemplo = (v) => ({
+  ...v,
+  assunto: v.assunto?.trim() ? v.assunto : EXEMPLO.assunto,
+  corpo: v.corpo?.trim() ? v.corpo : EXEMPLO.corpo,
+  ...(problemaBotao(v.botao_texto, v.botao_url) ? { botao_texto: v.botao_texto?.trim() || "Botão", botao_url: "https://exemplo.pt" } : {}),
+});
+const avisoBotao = () => h("p", { class: "erro campo campo--largo", role: "status" });
+const lerFicheiro = (ficheiro) => new Promise((ok, falha) => {
+  const leitor = new FileReader();
+  leitor.onload = () => ok(String(leitor.result).split(",")[1] || "");
+  leitor.onerror = () => falha(new Error(`"${ficheiro.name}" não se conseguiu ler.`));
+  leitor.readAsDataURL(ficheiro);
+});
 
 /** Escolha do cabeçalho (marca). Os logótipos estão em supabase/functions/enviar-email/logo.js. */
 const seletorMarca = (id, atual) => h("select", { id }, Object.entries(MARCAS_EMAIL).map(([valor, nome]) => h("option", { value: valor, selected: valor === atual }, nome)));
@@ -46,10 +65,11 @@ function painelPrevisao(vazio) {
     seccao: h("section", { class: "painel" }, h("header", { class: "painel__topo" }, h("h2", null, "Pré-visualização")), mensagem, assunto, moldura),
     ligada: () => moldura.isConnected,
     /** O assunto não faz parte do corpo do email: mostra-se por cima, como na caixa de entrada. */
-    mostrar: (novo, titulo) => {
+    mostrar: (novo, titulo, anexos = []) => {
       html = novo;
       mensagem.textContent = "";
-      assunto.replaceChildren(h("small", null, "Assunto"), titulo);
+      assunto.replaceChildren(h("small", null, "Assunto"), titulo,
+        ...(anexos.length ? [h("small", { class: "previsao__anexos" }, `Anexos: ${anexos.map((a) => `${a.nome} (${formatarTamanho(a.tamanho)})`).join(", ")}`)] : []));
       assunto.hidden = false;
       entregar();
     },
@@ -80,13 +100,16 @@ function paginaModelo(c, id) {
     botao_url: h("input", { id: "modelo-botao-url", type: "url", value: m.botao_url || "", placeholder: "https://" }),
   };
   const erro = h("p", { class: "erro", role: "alert" });
+  const botaoMal = avisoBotao();
   const valores = () => Object.fromEntries(Object.entries(ctl).map(([k, el]) => [k, el.value.trim()]));
   let tempo;
   const atualizar = () => {
     clearTimeout(tempo);
     tempo = setTimeout(async () => {
       if (!previa.ligada()) return;
-      const v = comExemplo(valores());
+      const atuais = valores();
+      botaoMal.textContent = problemaBotao(atuais.botao_texto, atuais.botao_url) || "";
+      const v = comExemplo(atuais);
       try { previa.mostrar(await htmlLocal(c, v), v.assunto); } catch (falha) { previa.avisar(falha.message); }
     }, 300);
   };
@@ -124,6 +147,7 @@ function paginaModelo(c, id) {
           campo("Texto", "corpo", ctl.corpo, VARIAVEIS),
           campo("Texto do botão (opcional)", "botao-texto", ctl.botao_texto, null, false),
           campo("Endereço do botão (https)", "botao-url", ctl.botao_url, null, false),
+          botaoMal,
           h("div", { class: "campo campo--largo" }, erro)),
         h("footer", { class: "painel__rodape" },
           botao(novo ? "Criar modelo" : "Guardar", guardar, "btn--cheio"),
@@ -190,6 +214,7 @@ function detalheEmail(c, id) {
     ["Cliente", cliente && h("a", { href: `/clientes/${cliente.id}` }, cliente.nome)],
     ["Estado", h("span", { class: `estado estado--${estado}` }, EMAIL[estado])],
     ["Data", quando],
+    ["Anexos", e.anexos?.length ? e.anexos.map((a) => `${a.nome} (${formatarTamanho(a.tamanho)})`).join(", ") : null],
     ["Erro", e.estado === "falhou" ? e.erro : null],
   ].filter(([, v]) => v);
   return [
@@ -249,6 +274,32 @@ function novoEmail(c) {
   const corpo = h("textarea", { id: "email-corpo", rows: 14, value: r.corpo, maxLength: 5000 });
   const botaoTexto = h("input", { id: "email-botao-texto", value: r.botao_texto, maxLength: 40, autocomplete: "off" });
   const botaoUrl = h("input", { id: "email-botao-url", type: "url", value: r.botao_url, placeholder: "https://" });
+  const botaoMal = avisoBotao();
+
+  // anexos: lidos aqui em base64 e enviados com o email; só o nome e o tamanho ficam no histórico
+  r.anexos ||= [];
+  const listaAnexos = h("ul", { class: "anexos" });
+  const desenharAnexos = () => listaAnexos.replaceChildren(...r.anexos.map((a, i) => h("li", null,
+    h("span", { class: "anexos__nome" }, a.nome), h("small", null, formatarTamanho(a.tamanho)),
+    h("button", { type: "button", class: "anexos__remover", "aria-label": `Remover ${a.nome}`,
+      onclick: () => { r.anexos.splice(i, 1); desenharAnexos(); previsao(); } }, "Remover"))));
+  const escolherAnexos = h("input", {
+    id: "email-anexos", type: "file", multiple: true, accept: Object.keys(TIPOS_ANEXO).map((e) => `.${e}`).join(","),
+    onchange: async (e) => {
+      const ficheiros = [...e.target.files];
+      e.target.value = "";
+      erro.textContent = "";
+      try {
+        const novos = await Promise.all(ficheiros.map(async (f) => ({ nome: f.name, base64: await lerFicheiro(f) })));
+        r.anexos = validarAnexos([...r.anexos, ...novos].map(({ nome, base64 }) => ({ nome, base64 })));
+      } catch (falha) {
+        erro.textContent = falha.message;
+      }
+      desenharAnexos();
+      previsao();
+    },
+  });
+  desenharAnexos();
 
   const aviso = h("p", { class: "nota" });
   const falta = h("p", { class: "erro", role: "alert" });
@@ -285,7 +336,8 @@ function novoEmail(c) {
       : cl.entidade === "individual"
         ? "Este cliente é uma pessoa singular. Em geral, o envio de emails comerciais a pessoas singulares exige consentimento prévio: confirma a base legal antes de enviar."
         : "O tipo deste cliente (empresa ou pessoa singular) ainda não está definido. Define-o na ficha do cliente e confirma a base legal antes de enviar.";
-    enviar.disabled = teste.disabled = !(k && r.assunto.trim() && r.corpo.trim() && !emFalta.length && remetenteOk);
+    botaoMal.textContent = problemaBotao(r.botao_texto, r.botao_url) || "";
+    enviar.disabled = teste.disabled = !(k && r.assunto.trim() && r.corpo.trim() && !emFalta.length && remetenteOk && !botaoMal.textContent);
   };
 
   const pedido = () => ({ contacto_id: r.contacto_id, proposta_id: r.proposta_id || null, assunto: r.assunto, corpo: r.corpo, botao_texto: r.botao_texto || null, botao_url: r.botao_url || null, marca: r.marca });
@@ -299,17 +351,19 @@ function novoEmail(c) {
         // com contacto, o servidor monta o email com os dados reais e diz de que caixa sai;
         // sem contacto (por exemplo ao usar um modelo), vê-se já como fica, com os {{campos}} à vista
         // sem assunto ou texto, um exemplo no lugar deles (feito aqui: o servidor só pré-visualiza emails completos)
-        const completo = r.assunto.trim() && r.corpo.trim();
+        const completo = r.assunto.trim() && r.corpo.trim() && !problemaBotao(r.botao_texto, r.botao_url);
         const resposta = r.contacto_id && completo ? await c.acoes.previsualizarEmail(pedido()) : { html: await htmlLocal(c, comExemplo(pedido())) };
         if (minha !== versao) return;
         de = resposta.de || de;
-        previa.mostrar(resposta.html, comExemplo(r).assunto.trim());
+        previa.mostrar(resposta.html, comExemplo(r).assunto.trim(), r.anexos);
       } catch (falha) {
         if (minha === versao) previa.avisar(falha.message);
       }
     }, 500);
   };
 
+  /** Os ficheiros só seguem no envio; a pré-visualização não precisa deles. */
+  const comAnexos = () => r.anexos.map(({ nome, base64 }) => ({ nome, base64 }));
   async function submeter(acao) {
     ler();
     erro.textContent = "";
@@ -318,10 +372,10 @@ function novoEmail(c) {
     enviar.disabled = teste.disabled = true;
     try {
       if (acao === "teste") {
-        const resposta = await c.acoes.enviarTeste(pedido());
+        const resposta = await c.acoes.enviarTeste({ ...pedido(), anexos: comAnexos() });
         c.acoes.avisar(`Teste enviado para ${resposta.para}`);
       } else {
-        await c.acoes.enviarEmail({ ...pedido(), chave: r.chave });
+        await c.acoes.enviarEmail({ ...pedido(), anexos: comAnexos(), chave: r.chave });
         c.estado.rascunho = null;
         c.acoes.avisar("Email enviado");
         c.acoes.ir("/emails");
@@ -380,6 +434,9 @@ function novoEmail(c) {
           campo("Texto", "corpo", corpo, "Parágrafos separados por uma linha em branco."),
           campo("Texto do botão (opcional)", "botao-texto", botaoTexto, null, false),
           campo("Endereço do botão (https)", "botao-url", botaoUrl, null, false),
+          botaoMal,
+          campo("Anexos (opcional)", "anexos", h("div", null, escolherAnexos, listaAnexos),
+            `PDF, Word, Excel, PowerPoint, texto ou imagens. Até ${LIMITES_ANEXOS.quantos} ficheiros e ${formatarTamanho(LIMITES_ANEXOS.total)} no total.`),
           h("div", { class: "campo campo--largo" }, aviso, falta, semRemetente, erro)),
         h("footer", { class: "painel__rodape" },
           enviar, teste, botao("Guardar como modelo", guardarComoModelo, "btn--linha"),

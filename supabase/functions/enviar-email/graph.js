@@ -49,8 +49,9 @@ export function criarGraph({ fetch: pedir, tenant, cliente, segredo, caixa, agor
     return token.valor;
   }
 
-  /** `logoBase64`: o logótipo vai como anexo em linha (cid:logo), para não depender de nada publicado. */
-  async function enviar({ para, paraNome, assunto, html, logoBase64 }) {
+  /** `logoBase64`: o logótipo vai como anexo em linha (cid:logo), para não depender de nada publicado.
+   *  `anexos`: [{nome, tipo, base64}] já validados (validarAnexos em render.js). */
+  async function enviar({ para, paraNome, assunto, html, logoBase64, anexos = [] }) {
     const acesso = await obterToken();
     let resposta;
     try {
@@ -65,7 +66,9 @@ export function criarGraph({ fetch: pedir, tenant, cliente, segredo, caixa, agor
             attachments: [{
               "@odata.type": "#microsoft.graph.fileAttachment", name: "logo.png", contentType: "image/png",
               contentBytes: logoBase64, isInline: true, contentId: "logo",
-            }],
+            }, ...anexos.map((a) => ({
+              "@odata.type": "#microsoft.graph.fileAttachment", name: a.nome, contentType: a.tipo, contentBytes: a.base64, isInline: false,
+            }))],
           },
           saveToSentItems: true,
         }),

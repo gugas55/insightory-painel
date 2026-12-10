@@ -140,3 +140,13 @@ test("detalhe: a mensagem de erro do sendMail não repete a caixa, mesmo no limi
   semValores(err.detalhe);
   assert.ok(!err.detalhe.includes("caixa.o"), `ficou um bocado da caixa: ${err.detalhe}`);
 });
+
+test("enviar: os anexos seguem a seguir ao logótipo, como ficheiros normais", async () => {
+  const { pedir, chamadas } = falso([TOKEN, [202]]);
+  await criarGraph(config(pedir)).enviar({ ...mensagem, anexos: [{ nome: "Proposta.pdf", tipo: "application/pdf", base64: "JVBERg==" }] });
+  const { attachments } = JSON.parse(chamadas[1].opcoes.body).message;
+  assert.equal(attachments.length, 2);
+  assert.deepEqual(attachments[1], {
+    "@odata.type": "#microsoft.graph.fileAttachment", name: "Proposta.pdf", contentType: "application/pdf", contentBytes: "JVBERg==", isInline: false,
+  });
+});

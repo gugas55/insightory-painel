@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  validarConteudo, validarRemetente, montarHtml, escapar, ErroPedido, LIMITES, TEXTO_REMOCAO_PADRAO, MARCAS_EMAIL,
+  validarConteudo, validarRemetente, montarHtml, escapar, ErroPedido, LIMITES, TEXTO_REMOCAO_PADRAO, MARCAS_EMAIL, validarAnexos, LIMITES_ANEXOS,
 } from "../supabase/functions/enviar-email/render.js";
 import { MARCAS, MARCA_PADRAO } from "../supabase/functions/enviar-email/logo.js";
 
@@ -125,4 +125,27 @@ test("marca: por omissão Insightory.Lab; Hotel Solutions.Lab muda o cabeçalho 
   assert.throws(() => validarConteudo(bom({ marca: "outra" })), /marca/);
   const malicioso = montarHtml(validarConteudo(bom()), remetente, { ...logo, cor: "red;background:url(x)" });
   assert.ok(malicioso.includes("background:#0b0c0f"));
+});
+
+test("validarAnexos: tipo pela extensão, nome limpo, limites de quantidade e de tamanho", () => {
+  assert.deepEqual(validarAnexos(undefined), []);
+  const [a] = validarAnexos([{ nome: " pasta/Proposta.PDF ", base64: "JVBERi0=" }]);
+  assert.equal(a.nome, "pasta_Proposta.PDF");
+  assert.equal(a.tipo, "application/pdf");
+  assert.equal(a.tamanho, 5);
+  assert.throws(() => validarAnexos([{ nome: "virus.exe", base64: "AAAA" }]), /só se anexam/);
+  assert.throws(() => validarAnexos([{ nome: "sem-extensao", base64: "AAAA" }]), /só se anexam/);
+  assert.throws(() => validarAnexos([{ nome: "a.pdf", base64: "não é base64" }]), /não se conseguiu ler/);
+  assert.throws(() => validarAnexos([{ nome: "a.pdf", base64: "" }]), /não se conseguiu ler/);
+  assert.throws(() => validarAnexos(Array.from({ length: 6 }, (_, i) => ({ nome: `${i}.pdf`, base64: "AAAA" }))), /No máximo 5/);
+  const grande = "A".repeat(Math.ceil((LIMITES_ANEXOS.total + 3) / 3) * 4);
+  assert.throws(() => validarAnexos([{ nome: "grande.pdf", base64: grande }]), /passam de/);
+  assert.throws(() => validarAnexos("x"), /não são válidos/);
+});
+
+test("montarHtml: cartão com cantos arredondados", () => {
+  const html = montarHtml(validarConteudo(bom()), remetente, logo);
+  assert.ok(html.includes("border-radius:12px;overflow:hidden"));
+  assert.ok(html.includes("border-radius:12px 12px 0 0"));
+  assert.ok(html.includes("border-radius:0 0 12px 12px"));
 });
