@@ -174,11 +174,11 @@ const acoes = {
 
 function desenhar() {
   if (!dados) return;
-  const [ecra, id] = location.pathname.split("/").filter(Boolean);
+  const [ecra, id, sub] = location.pathname.split("/").filter(Boolean);
   const nome = ECRAS[ecra] ? ecra : "inicio";
   const c = contexto();
   esconderDica();
-  const conteudo = nome === "clientes" && id ? V.cliente(c, id) : nome === "emails" && id ? paginaEmail(c, id) : VISTAS[nome](c);
+  const conteudo = nome === "clientes" && id ? V.cliente(c, id) : nome === "emails" && id ? paginaEmail(c, id, sub) : VISTAS[nome](c);
   const principal = h("main", { class: "conteudo", id: "conteudo" }, conteudo);
   raiz.replaceChildren(
     h("header", { class: "barra-topo" },

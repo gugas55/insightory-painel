@@ -272,6 +272,10 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .compor textarea { min-height: 220px; resize: vertical; }
 .previsao { display: block; width: 100%; height: min(760px, 80dvh); border: 0; border-top: 1px solid var(--linha); background: var(--fundo); }
 .previsao[hidden] { display: none; }
+.previsao__assunto { padding: var(--e3) var(--recuo); border-top: 1px solid var(--linha); font-weight: 600; overflow-wrap: anywhere; }
+.previsao__assunto small { display: block; font-weight: 400; color: var(--suave); }
+.previsao__assunto[hidden] { display: none; }
+.compor .nota:empty { display: none; }
 .email__texto { white-space: pre-line; overflow-wrap: anywhere; max-width: 68ch; }
 @media (max-width: 1100px) {
   .compor { grid-template-columns: 1fr; }

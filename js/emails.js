@@ -1,7 +1,7 @@
 // Emails comerciais: histórico, modelos e o ecrã de envio. O HTML do email é montado no servidor
 // (supabase/functions/enviar-email); aqui escreve-se o conteúdo e vê-se a pré-visualização.
 import * as L from "./logic.js";
-import { h, botao, formulario, confirmar, tabela } from "./ui.js";
+import { h, botao, confirmar, tabela } from "./ui.js";
 import { cabecalho, seccao, tabelaEmails, EMAIL } from "./views.js";
 
 const achar = (lista, id) => lista.find((x) => x.id === id);
@@ -10,26 +10,116 @@ const novoRascunho = () => ({ contacto_id: "", proposta_id: "", modelo_id: "", a
 const inativo = () => [cabecalho("Emails"), h("section", { class: "painel" },
   h("p", { class: "vazio" }, "Os emails ainda não estão ativos na base de dados. Cole o ficheiro sql/emails.sql no SQL Editor do Supabase, carregue em Run e recarregue esta página."))];
 
-/* ---------- modelos ---------- */
+/* ---------- pré-visualização ---------- */
 
-const CAMPOS_MODELO = [
-  { nome: "nome", rotulo: "Nome do modelo", obrigatorio: true, largo: true },
-  { nome: "assunto", rotulo: "Assunto", obrigatorio: true, largo: true },
-  { nome: "corpo", rotulo: "Texto", tipo: "textarea", linhas: 10, obrigatorio: true,
-    ajuda: "Podes usar {{contacto}}, {{cliente}}, {{proposta}}, {{valor}} e {{proximo_passo}}: são trocados pelos dados reais ao escrever o email." },
-  { nome: "botao_texto", rotulo: "Texto do botão (opcional)" },
-  { nome: "botao_url", rotulo: "Endereço do botão (https, opcional)", tipo: "url" },
-];
+/** O mesmo HTML que a função monta no servidor (render.js é partilhado), feito aqui para pré-visualizar sem contacto nem rede.
+ *  Os {{campos}} ficam à vista; a validação é a mesma do servidor (assunto, tamanhos, botão). */
+async function htmlLocal(c, conteudo) {
+  const [R, Lg] = await Promise.all([import("../supabase/functions/enviar-email/render.js"), import("../supabase/functions/enviar-email/logo.js")]);
+  return R.montarHtml(R.validarConteudo(conteudo, { permitirCampos: true }), c.d.remetente,
+    { src: `data:image/png;base64,${Lg.LOGO_BASE64}`, largura: Lg.LOGO_LARGURA, altura: Lg.LOGO_ALTURA });
+}
 
-/** Sem `modelo.id` cria um modelo novo (também serve para guardar o email em preparação como modelo). */
-export function formModelo(c, modelo) {
-  formulario({
-    titulo: modelo?.id ? "Editar modelo" : "Novo modelo",
-    valores: modelo,
-    campos: CAMPOS_MODELO,
-    guardar: (dados) => c.acoes.guardar("modelos", dados, modelo?.id),
-    apagar: modelo?.id && (() => c.acoes.apagar("modelos", modelo.id, `Apagar o modelo "${modelo.nome}"?`)),
-  });
+/** Painel com a moldura isolada (previsao.html). A moldura só aparece quando há um email para mostrar. */
+function painelPrevisao(vazio) {
+  let html = "";
+  const mensagem = h("p", { class: "nota painel__corpo" }, vazio);
+  const assunto = h("p", { class: "previsao__assunto", hidden: true });
+  const moldura = h("iframe", { class: "previsao", title: "Pré-visualização do email", sandbox: "allow-scripts", src: "/previsao.html", hidden: true, onload: () => entregar() });
+  const entregar = () => {
+    if (!html) return;
+    moldura.hidden = false;
+    moldura.contentWindow?.postMessage({ html }, "*");
+  };
+  return {
+    seccao: h("section", { class: "painel" }, h("header", { class: "painel__topo" }, h("h2", null, "Pré-visualização")), mensagem, assunto, moldura),
+    ligada: () => moldura.isConnected,
+    /** O assunto não faz parte do corpo do email: mostra-se por cima, como na caixa de entrada. */
+    mostrar: (novo, titulo) => {
+      html = novo;
+      mensagem.textContent = "";
+      assunto.replaceChildren(h("small", null, "Assunto"), titulo);
+      assunto.hidden = false;
+      entregar();
+    },
+    avisar: (texto) => { mensagem.textContent = texto; },
+  };
+}
+
+const campoEmail = (prefixo) => (rotulo, nome, controlo, ajuda, largo = true) =>
+  h("div", { class: `campo${largo ? " campo--largo" : ""}` }, h("label", { for: `${prefixo}-${nome}` }, rotulo), controlo, ajuda && h("small", null, ajuda));
+
+/* ---------- um modelo: formulário e, ao lado, como fica ---------- */
+
+const VARIAVEIS = "Podes usar {{contacto}}, {{cliente}}, {{proposta}}, {{valor}} e {{proximo_passo}}: são trocados pelos dados reais ao escrever o email.";
+
+/** `/emails/modelos/novo` ou `/emails/modelos/<id>`. Um modelo novo pode vir preenchido do ecrã de envio (c.estado.modeloNovo). */
+function paginaModelo(c, id) {
+  const novo = id === "novo";
+  const m = novo ? c.estado.modeloNovo || {} : achar(c.d.modelos, id);
+  if (!m) return [cabecalho("Modelo não encontrado"), h("p", null, h("a", { href: "/emails" }, "Voltar aos emails"))];
+  const voltar = c.estado.voltarModelo || "/emails";
+  const previa = painelPrevisao("A pré-visualização aparece quando escreveres o assunto e o texto.");
+  const ctl = {
+    nome: h("input", { id: "modelo-nome", value: m.nome || "", maxLength: 80, autocomplete: "off" }),
+    assunto: h("input", { id: "modelo-assunto", value: m.assunto || "", maxLength: 150, autocomplete: "off" }),
+    corpo: h("textarea", { id: "modelo-corpo", rows: 14, value: m.corpo || "", maxLength: 5000 }),
+    botao_texto: h("input", { id: "modelo-botao-texto", value: m.botao_texto || "", maxLength: 40, autocomplete: "off" }),
+    botao_url: h("input", { id: "modelo-botao-url", type: "url", value: m.botao_url || "", placeholder: "https://" }),
+  };
+  const erro = h("p", { class: "erro", role: "alert" });
+  const valores = () => Object.fromEntries(Object.entries(ctl).map(([k, el]) => [k, el.value.trim()]));
+  let tempo;
+  const atualizar = () => {
+    clearTimeout(tempo);
+    tempo = setTimeout(async () => {
+      if (!previa.ligada()) return;
+      const v = valores();
+      if (!v.assunto || !v.corpo) return;
+      try { previa.mostrar(await htmlLocal(c, v), v.assunto); } catch (falha) { previa.avisar(falha.message); }
+    }, 300);
+  };
+  for (const el of Object.values(ctl)) el.addEventListener("input", atualizar);
+
+  const sair = () => { c.estado.modeloNovo = null; c.estado.voltarModelo = null; c.acoes.ir(voltar); };
+  async function guardar() {
+    const v = valores();
+    erro.textContent = "";
+    if (!v.nome) { erro.textContent = "Dá um nome ao modelo."; return; }
+    try {
+      await htmlLocal(c, v); // as mesmas regras do envio: assunto, texto, botão com https
+      await c.acoes.guardar("modelos", { ...v, botao_texto: v.botao_texto || null, botao_url: v.botao_url || null }, novo ? undefined : id);
+      sair();
+    } catch (falha) {
+      erro.textContent = falha.message;
+    }
+  }
+  const usar = () => {
+    c.estado.rascunho = { ...novoRascunho(), modelo_id: m.id, assunto: m.assunto, corpo: m.corpo, botao_texto: m.botao_texto || "", botao_url: m.botao_url || "" };
+    c.acoes.ir("/emails/novo");
+  };
+
+  const campo = campoEmail("modelo");
+  atualizar();
+  return [
+    h("p", { class: "voltar" }, h("a", { href: voltar }, voltar === "/emails" ? "← Emails" : "← Voltar ao email")),
+    cabecalho(novo ? "Novo modelo" : m.nome, novo ? null : botao("Usar num email", usar, "btn--linha")),
+    h("div", { class: "compor" },
+      h("section", { class: "painel" },
+        h("div", { class: "painel__corpo campos" },
+          campo("Nome do modelo", "nome", ctl.nome, "Só tu o vês: serve para o escolheres na lista."),
+          campo("Assunto", "assunto", ctl.assunto),
+          campo("Texto", "corpo", ctl.corpo, VARIAVEIS),
+          campo("Texto do botão (opcional)", "botao-texto", ctl.botao_texto, null, false),
+          campo("Endereço do botão (https)", "botao-url", ctl.botao_url, null, false),
+          h("div", { class: "campo campo--largo" }, erro)),
+        h("footer", { class: "painel__rodape" },
+          botao(novo ? "Criar modelo" : "Guardar", guardar, "btn--cheio"),
+          botao("Cancelar", sair, "btn--linha"),
+          h("span", { class: "folga" }),
+          novo ? null : botao("Apagar modelo", () => c.acoes.apagar("modelos", id, `Apagar o modelo "${m.nome}"?`, "/emails"), "btn--texto"))),
+      previa.seccao),
+  ];
 }
 
 /* ---------- a página Emails: enviados e modelos ---------- */
@@ -64,10 +154,10 @@ export function emails(c) {
           [["", "Todos os estados"], ...Object.entries(EMAIL)].map(([v, t]) => h("option", { value: v, selected: v === (c.estado.filtroEmail || "") }, t))),
         contagem),
       corpo),
-    seccao("Modelos", botao("Novo modelo", () => formModelo(c), "btn--linha"),
+    seccao("Modelos", botao("Novo modelo", () => { c.estado.modeloNovo = null; c.estado.voltarModelo = null; c.acoes.ir("/emails/modelos/novo"); }, "btn--linha"),
       tabela([{ titulo: "Modelo" }, { titulo: "Assunto" }, { titulo: "" }],
         [...c.d.modelos].sort(porNome).map((m) => ({ celulas: [
-          botao(m.nome, () => formModelo(c, m), "btn--texto btn--item"),
+          h("a", { href: `/emails/modelos/${m.id}`, class: "forte", onclick: () => { c.estado.voltarModelo = null; } }, m.nome),
           m.assunto,
           botao("Usar", () => usar(m), "btn--linha"),
         ] })), "Ainda não tens modelos. Escreve um email e guarda-o como modelo, ou cria um aqui.")),
@@ -104,7 +194,7 @@ function detalheEmail(c, id) {
 
 /* ---------- escrever e enviar ---------- */
 
-export const paginaEmail = (c, id) => (id === "novo" ? novoEmail(c) : detalheEmail(c, id));
+export const paginaEmail = (c, id, sub) => (id === "novo" ? novoEmail(c) : id === "modelos" ? paginaModelo(c, sub || "novo") : detalheEmail(c, id));
 
 function novoEmail(c) {
   if (!c.d.emailsAtivos) return inativo();
@@ -115,7 +205,6 @@ function novoEmail(c) {
     c.estado.contactoInicial = null;
   }
   let de = ""; // a caixa de onde sai, dita pelo servidor na pré-visualização
-  let ultimoHtml = "";
   let tempo;
   let versao = 0;
 
@@ -128,8 +217,7 @@ function novoEmail(c) {
   };
   const remetenteOk = Boolean(c.d.remetente?.designacao && c.d.remetente?.nif);
 
-  const campo = (rotulo, nome, controlo, ajuda, largo = true) =>
-    h("div", { class: `campo${largo ? " campo--largo" : ""}` }, h("label", { for: `email-${nome}` }, rotulo), controlo, ajuda && h("small", null, ajuda));
+  const campo = campoEmail("email");
 
   const contactos = h("select", { id: "email-contacto" },
     h("option", { value: "" }, "Escolhe um contacto"),
@@ -153,8 +241,7 @@ function novoEmail(c) {
   const erro = h("p", { class: "erro", role: "alert" });
   const semRemetente = h("p", { class: "nota" }, remetenteOk ? null : [
     "Preenche a designação e o NIF em ", h("a", { href: "/definicoes" }, "Definições"), " (Remetente dos emails) para poder enviar."]);
-  const mensagemPrevisao = h("p", { class: "nota painel__corpo" }, "A pré-visualização aparece quando escolheres o contacto e escreveres o assunto e o texto.");
-  const moldura = h("iframe", { class: "previsao", title: "Pré-visualização do email", sandbox: "allow-scripts", src: "/previsao.html", hidden: true, onload: () => mostrar() });
+  const previa = painelPrevisao("A pré-visualização aparece quando escreveres o assunto e o texto.");
   const enviar = botao("Enviar", () => submeter("enviar"), "btn--cheio");
   const teste = botao("Enviar teste para mim", () => submeter("teste"), "btn--linha");
 
@@ -187,28 +274,23 @@ function novoEmail(c) {
     enviar.disabled = teste.disabled = !(k && r.assunto.trim() && r.corpo.trim() && !emFalta.length && remetenteOk);
   };
 
-  const mostrar = () => {
-    if (!ultimoHtml) return;
-    moldura.hidden = false; // só aparece quando há um email para mostrar
-    moldura.contentWindow?.postMessage({ html: ultimoHtml }, "*");
-  };
   const pedido = () => ({ contacto_id: r.contacto_id, proposta_id: r.proposta_id || null, assunto: r.assunto, corpo: r.corpo, botao_texto: r.botao_texto || null, botao_url: r.botao_url || null });
   const previsao = () => {
     clearTimeout(tempo);
     tempo = setTimeout(async () => {
-      if (!moldura.isConnected) return; // já saíste desta página
+      if (!previa.ligada()) return; // já saíste desta página
       ler();
-      if (!r.contacto_id || !r.assunto.trim() || !r.corpo.trim()) return;
+      if (!r.assunto.trim() || !r.corpo.trim()) return;
       const minha = ++versao;
       try {
-        const resposta = await c.acoes.previsualizarEmail(pedido());
+        // com contacto, o servidor monta o email com os dados reais e diz de que caixa sai;
+        // sem contacto (por exemplo ao usar um modelo), vê-se já como fica, com os {{campos}} à vista
+        const resposta = r.contacto_id ? await c.acoes.previsualizarEmail(pedido()) : { html: await htmlLocal(c, pedido()) };
         if (minha !== versao) return;
         de = resposta.de || de;
-        ultimoHtml = resposta.html;
-        mensagemPrevisao.textContent = "";
-        mostrar();
+        previa.mostrar(resposta.html, r.assunto.trim());
       } catch (falha) {
-        if (minha === versao) mensagemPrevisao.textContent = falha.message;
+        if (minha === versao) previa.avisar(falha.message);
       }
     }, 500);
   };
@@ -258,7 +340,9 @@ function novoEmail(c) {
   const guardarComoModelo = () => {
     ler();
     const v = valores();
-    formModelo(c, { assunto: L.paraModelo(r.assunto, v), corpo: L.paraModelo(r.corpo, v), botao_texto: L.paraModelo(r.botao_texto, v), botao_url: r.botao_url });
+    c.estado.modeloNovo = { assunto: L.paraModelo(r.assunto, v), corpo: L.paraModelo(r.corpo, v), botao_texto: L.paraModelo(r.botao_texto, v), botao_url: r.botao_url };
+    c.estado.voltarModelo = "/emails/novo"; // o rascunho fica em c.estado e reaparece ao voltar
+    c.acoes.ir("/emails/modelos/novo");
   };
 
   opcoesPropostas();
@@ -284,8 +368,6 @@ function novoEmail(c) {
           enviar, teste, botao("Guardar como modelo", guardarComoModelo, "btn--linha"),
           h("span", { class: "folga" }),
           botao("Limpar", () => { c.estado.rascunho = null; c.acoes.desenhar(); }, "btn--texto"))),
-      h("section", { class: "painel" },
-        h("header", { class: "painel__topo" }, h("h2", null, "Pré-visualização")),
-        mensagemPrevisao, moldura)),
+      previa.seccao),
   ];
 }
