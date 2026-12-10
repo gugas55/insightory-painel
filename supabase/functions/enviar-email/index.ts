@@ -3,7 +3,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { tratar, cabecalhosCors } from "./handler.js";
 import { criarGraph } from "./graph.js";
 import { criarBd } from "./bd.js";
-import { LOGO_BASE64, LOGO_LARGURA, LOGO_ALTURA } from "./logo.js";
+import { MARCAS } from "./logo.js";
 
 const env = (nome: string) => Deno.env.get(nome) ?? "";
 const caixa = env("MS_MAILBOX");
@@ -30,7 +30,7 @@ Deno.serve(async (req: Request) => {
 
   const resposta = await tratar({ metodo: req.method, origem, jwt, corpo }, {
     caixa,
-    logo: { base64: LOGO_BASE64, largura: LOGO_LARGURA, altura: LOGO_ALTURA },
+    logos: MARCAS,
     agora: () => Date.now(),
     graph,
     bd: criarBd({ sbUtilizador, sbServico }),

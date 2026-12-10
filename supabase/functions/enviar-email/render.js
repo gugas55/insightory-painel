@@ -2,6 +2,8 @@
 // corre na função (Deno) e nos testes (Node). O layout vive aqui, num só sítio.
 
 export const LIMITES = { assunto: 150, corpo: 5000, botaoTexto: 40, botaoUrl: 500 };
+/** As marcas com cabeçalho próprio (os logótipos estão em logo.js). A primeira é a de omissão. */
+export const MARCAS_EMAIL = ["insightory", "hotelsolutions"];
 export const TEXTO_REMOCAO_PADRAO = 'Se não quiser receber mais emails nossos, responda a esta mensagem com "remover".';
 
 /** Erro de quem pediu (dados em falta ou inválidos). `estado` é o código HTTP a devolver. */
@@ -25,7 +27,9 @@ export function validarConteudo(pedido, { permitirCampos = false } = {}) {
   const corpo = limpo(pedido?.corpo);
   const botaoTexto = limpo(pedido?.botao_texto);
   const botaoUrl = limpo(pedido?.botao_url);
+  const marca = limpo(pedido?.marca) || MARCAS_EMAIL[0];
 
+  if (!MARCAS_EMAIL.includes(marca)) throw new ErroPedido("A marca do email não é válida.");
   if (!assunto) throw new ErroPedido("Falta o assunto.");
   if (/[\n\r\u2028\u2029]/.test(assunto)) throw new ErroPedido("O assunto não pode ter quebras de linha.");
   if (assunto.length > LIMITES.assunto) throw new ErroPedido(`O assunto passa dos ${LIMITES.assunto} caracteres.`);
@@ -50,7 +54,7 @@ export function validarConteudo(pedido, { permitirCampos = false } = {}) {
   if (!permitirCampos && CAMPO_POR_PREENCHER.test([assunto, corpo, botaoTexto, botaoUrl].join("\n"))) {
     throw new ErroPedido("Há campos {{…}} por preencher no assunto ou no texto.");
   }
-  return { assunto, corpo, botao };
+  return { assunto, corpo, botao, marca };
 }
 
 /** A designação e o NIF vão no rodapé de todos os emails: sem eles não se envia. */
@@ -83,18 +87,20 @@ function rodape(r) {
   return `<tr><td style="background:#f8f8fa;border-top:1px solid #e6e6ea;padding:20px 32px;font-family:${FONTE};font-size:12px;line-height:1.5;color:#5f5f65;">${identificacao ? `${identificacao}<br>` : ""}${remocao}</td></tr>`;
 }
 
-/** Uma coluna de 600 px, tabelas e estilos em linha. `logo`: {src, largura, altura}; `cid:logo` no envio, `data:` na pré-visualização. */
+/** Uma coluna de 600 px, tabelas e estilos em linha. `logo`: {src, largura, altura, nome, cor}; `cid:logo` no envio,
+ *  `data:` na pré-visualização. `cor` pinta o cabeçalho e o botão (cada marca tem a sua). */
 export function montarHtml({ assunto, corpo, botao }, remetente, logo) {
   const r = remetente || {};
+  const cor = /^#[0-9a-f]{6}$/i.test(logo.cor || "") ? logo.cor : "#0b0c0f";
   const botaoHtml = botao
-    ? `<tr><td style="padding:8px 32px 24px 32px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#0b0c0f" style="background:#0b0c0f;"><a href="${escapar(botao.url)}" style="display:inline-block;padding:14px 28px;font-family:${FONTE};font-size:15px;font-weight:600;line-height:1;color:#ffffff;text-decoration:none;">${escapar(botao.texto)}</a></td></tr></table></td></tr>`
+    ? `<tr><td style="padding:8px 32px 24px 32px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${cor}" style="background:${cor};"><a href="${escapar(botao.url)}" style="display:inline-block;padding:14px 28px;font-family:${FONTE};font-size:15px;font-weight:600;line-height:1;color:#ffffff;text-decoration:none;">${escapar(botao.texto)}</a></td></tr></table></td></tr>`
     : "";
   return `<!doctype html>
 <html lang="pt-PT"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapar(assunto)}</title></head>
 <body style="margin:0;padding:0;background:#f3f3f5;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f3f5;"><tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;">
-<tr><td style="background:#0b0c0f;padding:20px 32px;"><img src="${escapar(logo.src)}" width="${logo.largura}" height="${logo.altura}" alt="Insightory.Lab" style="display:block;border:0;width:${logo.largura}px;max-width:100%;height:auto;"></td></tr>
+<tr><td bgcolor="${cor}" style="background:${cor};padding:20px 32px;"><img src="${escapar(logo.src)}" width="${logo.largura}" height="${logo.altura}" alt="${escapar(logo.nome || "Insightory.Lab")}" style="display:block;border:0;width:${logo.largura}px;max-width:100%;height:auto;"></td></tr>
 <tr><td style="padding:32px 32px 16px 32px;font-family:${FONTE};font-size:16px;line-height:1.6;color:#0b0c0f;">${paragrafos(corpo)}</td></tr>
 ${botaoHtml}${assinatura(r)}${rodape(r)}
 </table></td></tr></table></body></html>`;

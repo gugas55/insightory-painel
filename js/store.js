@@ -244,7 +244,7 @@ function storeMemoria() {
     if (!contacto.email) throw new Error("Este contacto não tem email.");
     if (contacto.nao_contactar) throw new Error('Este contacto está marcado como "não contactar".');
     if (!soPrevia) R.validarRemetente(dados.remetente);
-    const logo = { src: `data:image/png;base64,${L.LOGO_BASE64}`, largura: L.LOGO_LARGURA, altura: L.LOGO_ALTURA };
+    const logo = { ...L.MARCAS[conteudo.marca], src: `data:image/png;base64,${L.MARCAS[conteudo.marca].base64}` };
     return { contacto, conteudo, previa: { html: R.montarHtml(conteudo, dados.remetente, logo), de: "geral@insightorylab.com" } };
   };
   const inserir = async (nome, linha) => {

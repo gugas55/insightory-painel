@@ -4,9 +4,11 @@ import * as L from "./logic.js";
 import { h, botao, confirmar, tabela } from "./ui.js";
 import { cabecalho, seccao, tabelaEmails, EMAIL } from "./views.js";
 
+/** As marcas com cabeçalho próprio no email (os logótipos estão em supabase/functions/enviar-email/logo.js). */
+const MARCAS_EMAIL = { insightory: "Insightory.Lab", hotelsolutions: "Hotel Solutions.Lab" };
 const achar = (lista, id) => lista.find((x) => x.id === id);
 const porNome = (a, b) => a.nome.localeCompare(b.nome, "pt");
-const novoRascunho = () => ({ contacto_id: "", proposta_id: "", modelo_id: "", assunto: "", corpo: "", botao_texto: "", botao_url: "", chave: crypto.randomUUID() });
+const novoRascunho = () => ({ contacto_id: "", proposta_id: "", modelo_id: "", assunto: "", corpo: "", botao_texto: "", botao_url: "", marca: "insightory", chave: crypto.randomUUID() });
 const inativo = () => [cabecalho("Emails"), h("section", { class: "painel" },
   h("p", { class: "vazio" }, "Os emails ainda não estão ativos na base de dados. Cole o ficheiro sql/emails.sql no SQL Editor do Supabase, carregue em Run e recarregue esta página."))];
 
@@ -16,8 +18,9 @@ const inativo = () => [cabecalho("Emails"), h("section", { class: "painel" },
  *  Os {{campos}} ficam à vista; a validação é a mesma do servidor (assunto, tamanhos, botão). */
 async function htmlLocal(c, conteudo) {
   const [R, Lg] = await Promise.all([import("../supabase/functions/enviar-email/render.js"), import("../supabase/functions/enviar-email/logo.js")]);
-  return R.montarHtml(R.validarConteudo(conteudo, { permitirCampos: true }), c.d.remetente,
-    { src: `data:image/png;base64,${Lg.LOGO_BASE64}`, largura: Lg.LOGO_LARGURA, altura: Lg.LOGO_ALTURA });
+  const v = R.validarConteudo(conteudo, { permitirCampos: true });
+  const marca = Lg.MARCAS[v.marca];
+  return R.montarHtml(v, c.d.remetente, { ...marca, src: `data:image/png;base64,${marca.base64}` });
 }
 
 /** Painel com a moldura isolada (previsao.html). A moldura só aparece quando há um email para mostrar. */
@@ -231,6 +234,7 @@ function novoEmail(c) {
   const modelos = h("select", { id: "email-modelo", disabled: !c.d.modelos.length },
     h("option", { value: "" }, c.d.modelos.length ? "Em branco" : "Ainda não tens modelos"),
     [...c.d.modelos].sort(porNome).map((m) => h("option", { value: m.id, selected: m.id === r.modelo_id }, m.nome)));
+  const marca = h("select", { id: "email-marca" }, Object.entries(MARCAS_EMAIL).map(([valor, nome]) => h("option", { value: valor, selected: valor === r.marca }, nome)));
   const assunto = h("input", { id: "email-assunto", value: r.assunto, maxLength: 150, autocomplete: "off" });
   const corpo = h("textarea", { id: "email-corpo", rows: 14, value: r.corpo, maxLength: 5000 });
   const botaoTexto = h("input", { id: "email-botao-texto", value: r.botao_texto, maxLength: 40, autocomplete: "off" });
@@ -245,7 +249,7 @@ function novoEmail(c) {
   const enviar = botao("Enviar", () => submeter("enviar"), "btn--cheio");
   const teste = botao("Enviar teste para mim", () => submeter("teste"), "btn--linha");
 
-  const ler = () => { r.assunto = assunto.value; r.corpo = corpo.value; r.botao_texto = botaoTexto.value; r.botao_url = botaoUrl.value; };
+  const ler = () => { r.marca = marca.value; r.assunto = assunto.value; r.corpo = corpo.value; r.botao_texto = botaoTexto.value; r.botao_url = botaoUrl.value; };
   const escrever = () => { assunto.value = r.assunto; corpo.value = r.corpo; botaoTexto.value = r.botao_texto; botaoUrl.value = r.botao_url; };
   /** Troca os {{campos}} que já se conseguem preencher pelo texto real. O que não se consegue fica visível e impede o envio. */
   const preencher = () => {
@@ -274,7 +278,7 @@ function novoEmail(c) {
     enviar.disabled = teste.disabled = !(k && r.assunto.trim() && r.corpo.trim() && !emFalta.length && remetenteOk);
   };
 
-  const pedido = () => ({ contacto_id: r.contacto_id, proposta_id: r.proposta_id || null, assunto: r.assunto, corpo: r.corpo, botao_texto: r.botao_texto || null, botao_url: r.botao_url || null });
+  const pedido = () => ({ contacto_id: r.contacto_id, proposta_id: r.proposta_id || null, assunto: r.assunto, corpo: r.corpo, botao_texto: r.botao_texto || null, botao_url: r.botao_url || null, marca: r.marca });
   const previsao = () => {
     clearTimeout(tempo);
     tempo = setTimeout(async () => {
@@ -336,6 +340,7 @@ function novoEmail(c) {
     preencher(); estado(); previsao();
   });
   for (const el of [assunto, corpo, botaoTexto, botaoUrl]) el.addEventListener("input", () => { estado(); previsao(); });
+  marca.addEventListener("change", () => { ler(); previsao(); });
 
   const guardarComoModelo = () => {
     ler();
@@ -359,6 +364,7 @@ function novoEmail(c) {
           campo("Para", "contacto", contactos),
           campo("Proposta (opcional)", "proposta", propostas, "Preenche {{proposta}}, {{valor}} e {{proximo_passo}}.", false),
           campo("Modelo (opcional)", "modelo", modelos, "Mudar o contacto depois de preencher não altera o texto já escrito.", false),
+          campo("Cabeçalho", "marca", marca, "A marca no topo do email. Sai sempre de geral@insightorylab.com.", false),
           campo("Assunto", "assunto", assunto),
           campo("Texto", "corpo", corpo, "Parágrafos separados por uma linha em branco."),
           campo("Texto do botão (opcional)", "botao-texto", botaoTexto, null, false),

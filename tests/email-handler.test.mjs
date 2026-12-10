@@ -25,7 +25,10 @@ function criarDeps(extra = {}) {
   };
   const base = {
     caixa: "geral@exemplo.pt",
-    logo: { base64: "AAAA", largura: 140, altura: 28 },
+    logos: {
+      insightory: { nome: "Insightory.Lab", cor: "#0b0c0f", base64: "AAAA", largura: 140, altura: 28 },
+      hotelsolutions: { nome: "Hotel Solutions.Lab", cor: "#1b365d", base64: "BBBB", largura: 160, altura: 40 },
+    },
     agora: () => AGORA,
     graph: { enviar: async (m) => { enviados.push(m); } },
     bd: {
@@ -127,6 +130,13 @@ test("teste: vai para o email do admin, sem registo, e exige o remetente preench
   assert.ok(enviados[0].html.includes('src="cid:logo"'));
   assert.equal(enviados[0].logoBase64, "AAAA");
   assert.equal(emails.length, 0);
+
+  const hs = await corre(pedido({ acao: "teste", chave: undefined, marca: "hotelsolutions" }), deps);
+  assert.equal(hs.estado, 200);
+  assert.equal(enviados[1].logoBase64, "BBBB");
+  assert.ok(enviados[1].html.includes('alt="Hotel Solutions.Lab"'));
+  const outra = await corre(pedido({ acao: "teste", chave: undefined, marca: "outra" }), deps);
+  assert.equal(outra.estado, 400);
 
   const vazio = criarDeps({ bd: { remetente: async () => ({ designacao: "Só designação" }) } });
   const recusa = await corre(pedido({ acao: "teste", chave: undefined }), vazio.deps);

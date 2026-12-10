@@ -57,15 +57,16 @@ export async function tratar({ metodo, origem, jwt, corpo }, deps) {
     }
 
     const remetente = await bd.remetente();
-    const { logo } = deps;
+    const logo = deps.logos[conteudo.marca];
+    const imagem = (src) => ({ src, largura: logo.largura, altura: logo.altura, nome: logo.nome, cor: logo.cor });
 
     if (acao === "pre-visualizar") {
-      const html = montarHtml(conteudo, remetente, { src: `data:image/png;base64,${logo.base64}`, largura: logo.largura, altura: logo.altura });
+      const html = montarHtml(conteudo, remetente, imagem(`data:image/png;base64,${logo.base64}`));
       return { estado: 200, json: { html, de: deps.caixa } };
     }
 
     validarRemetente(remetente);
-    const html = montarHtml(conteudo, remetente, { src: "cid:logo", largura: logo.largura, altura: logo.altura });
+    const html = montarHtml(conteudo, remetente, imagem("cid:logo"));
 
     if (acao === "teste") {
       if (!utilizador.email) return erro(422, "A tua conta não tem email.");

@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  validarConteudo, validarRemetente, montarHtml, escapar, ErroPedido, LIMITES, TEXTO_REMOCAO_PADRAO,
+  validarConteudo, validarRemetente, montarHtml, escapar, ErroPedido, LIMITES, TEXTO_REMOCAO_PADRAO, MARCAS_EMAIL,
 } from "../supabase/functions/enviar-email/render.js";
-import { LOGO_BASE64, LOGO_LARGURA, LOGO_ALTURA } from "../supabase/functions/enviar-email/logo.js";
+import { MARCAS, MARCA_PADRAO } from "../supabase/functions/enviar-email/logo.js";
 
 const logo = { src: "cid:logo", largura: 140, altura: 28 };
 const remetente = {
@@ -16,7 +16,7 @@ const recusa = (pedido, trecho, opcoes) =>
 
 test("validarConteudo aceita, limpa e normaliza", () => {
   const c = validarConteudo({ assunto: "  Proposta  ", corpo: "a\r\nb ", botao_texto: " Ver ", botao_url: "https://exemplo.pt" });
-  assert.deepEqual(c, { assunto: "Proposta", corpo: "a\nb", botao: { texto: "Ver", url: "https://exemplo.pt/" } });
+  assert.deepEqual(c, { assunto: "Proposta", corpo: "a\nb", botao: { texto: "Ver", url: "https://exemplo.pt/" }, marca: "insightory" });
   assert.equal(validarConteudo(bom()).botao, null);
 });
 
@@ -103,10 +103,26 @@ test("montarHtml: logótipo com o tamanho dado e nenhuma imagem remota nem rastr
   assert.ok(html.includes('<meta name="color-scheme" content="light">'));
 });
 
-test("logo.js: PNG recortado e leve", () => {
-  const bytes = Buffer.from(LOGO_BASE64, "base64");
-  assert.equal(bytes.subarray(1, 4).toString("latin1"), "PNG");
-  assert.ok(bytes.length < 40_000, `o PNG tem ${bytes.length} bytes`);
-  assert.equal(LOGO_ALTURA, 28);
-  assert.ok(LOGO_LARGURA > LOGO_ALTURA);
+test("logo.js: um PNG leve por marca, as mesmas marcas que render.js aceita", () => {
+  assert.deepEqual(Object.keys(MARCAS), MARCAS_EMAIL);
+  assert.equal(MARCA_PADRAO, MARCAS_EMAIL[0]);
+  for (const [chave, m] of Object.entries(MARCAS)) {
+    const bytes = Buffer.from(m.base64, "base64");
+    assert.equal(bytes.subarray(1, 4).toString("latin1"), "PNG", chave);
+    assert.ok(bytes.length < 40_000, `${chave}: o PNG tem ${bytes.length} bytes`);
+    assert.ok(m.largura > m.altura && m.altura >= 28, chave);
+    assert.match(m.cor, /^#[0-9a-f]{6}$/i, chave);
+  }
+});
+
+test("marca: por omissão Insightory.Lab; Hotel Solutions.Lab muda o cabeçalho e o botão; outra marca é recusada", () => {
+  assert.equal(validarConteudo(bom()).marca, "insightory");
+  const hs = validarConteudo(bom({ marca: "hotelsolutions", botao_texto: "Ver", botao_url: "https://exemplo.pt" }));
+  const html = montarHtml(hs, remetente, { ...logo, nome: "Hotel Solutions.Lab", cor: "#1b365d" });
+  assert.ok(html.includes('alt="Hotel Solutions.Lab"'));
+  assert.equal((html.match(/background:#1b365d/g) || []).length, 2);
+  assert.doesNotMatch(html, /background:#0b0c0f/);
+  assert.throws(() => validarConteudo(bom({ marca: "outra" })), /marca/);
+  const malicioso = montarHtml(validarConteudo(bom()), remetente, { ...logo, cor: "red;background:url(x)" });
+  assert.ok(malicioso.includes("background:#0b0c0f"));
 });
