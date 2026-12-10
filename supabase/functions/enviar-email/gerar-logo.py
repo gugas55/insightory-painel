@@ -48,8 +48,8 @@ def png(imagem, altura_exibida):
 
 MARCAS = [
     # chave, nome (texto alternativo), cor do cabeçalho, imagem, altura no email em px
-    ("insightory", "Insightory.Lab", "#0b0c0f", insightory(), 28),
-    ("hotelsolutions", "Hotel Solutions.Lab", "#0b0c0f", hotel_solutions(), 40),
+    ("insightory", "Insightory.Lab", "#0b0c0f", insightory(), 20),
+    ("hotelsolutions", "Hotel Solutions.Lab", "#0b0c0f", hotel_solutions(), 30),
 ]
 
 with open(os.path.join(AQUI, "logo.js"), "w", encoding="utf-8") as f:

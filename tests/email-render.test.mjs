@@ -110,7 +110,7 @@ test("logo.js: um PNG leve por marca, as mesmas marcas que render.js aceita", ()
     const bytes = Buffer.from(m.base64, "base64");
     assert.equal(bytes.subarray(1, 4).toString("latin1"), "PNG", chave);
     assert.ok(bytes.length < 40_000, `${chave}: o PNG tem ${bytes.length} bytes`);
-    assert.ok(m.largura > m.altura && m.altura >= 28, chave);
+    assert.ok(m.largura > m.altura && m.altura >= 16, chave);
     assert.match(m.cor, /^#[0-9a-f]{6}$/i, chave);
   }
 });
