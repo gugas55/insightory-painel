@@ -276,6 +276,7 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .previsao__assunto small { display: block; font-weight: 400; color: var(--suave); }
 .previsao__assunto[hidden] { display: none; }
 .compor .nota:empty { display: none; }
+.compor .painel__topo select { width: auto; min-width: 0; }
 .email__texto { white-space: pre-line; overflow-wrap: anywhere; max-width: 68ch; }
 @media (max-width: 1100px) {
   .compor { grid-template-columns: 1fr; }

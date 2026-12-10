@@ -27,6 +27,10 @@ create table if not exists public.painel_modelos (
   botao_url   text,
   criado_em   timestamptz not null default now()
 );
+-- o cabeçalho do email (as marcas estão em supabase/functions/enviar-email/logo.js)
+alter table public.painel_modelos add column if not exists marca text not null default 'insightory';
+alter table public.painel_modelos drop constraint if exists painel_modelos_marca_check;
+alter table public.painel_modelos add constraint painel_modelos_marca_check check (marca in ('insightory', 'hotelsolutions'));
 
 -- guarda uma cópia do endereço e do texto: o histórico sobrevive a apagar o contacto ou o cliente
 create table if not exists public.painel_emails (

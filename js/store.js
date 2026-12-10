@@ -206,7 +206,7 @@ function dadosDemo() {
   const modelos = [{
     id: "t1", nome: "Seguimento de proposta (exemplo)", assunto: "{{proposta}}: alguma dúvida?",
     corpo: "Olá {{contacto}},\n\nQueria saber se teve oportunidade de ver a proposta {{proposta}} ({{valor}}).\n\n{{proximo_passo}}",
-    botao_texto: null, botao_url: null, criado_em: `${somaDias(hoje, -30)}T09:00:00.000Z`,
+    botao_texto: null, botao_url: null, marca: "insightory", criado_em: `${somaDias(hoje, -30)}T09:00:00.000Z`,
   }];
   const emails = [{
     id: "m1", chave: "demo-1", cliente_id: "c1", contacto_id: "k1", proposta_id: "q1", para: "rita@exemplo.pt", para_nome: "Rita Exemplo",
