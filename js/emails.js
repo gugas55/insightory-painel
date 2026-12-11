@@ -16,8 +16,10 @@ const novoRascunho = () => ({ contacto_id: "", proposta_id: "", modelo_id: "", a
 /** O rascunho que nasce de um modelo. As imagens vêm sem o conteúdo: o ecrã de envio vai buscá-lo ao depósito. */
 const rascunhoDoModelo = (m) => ({
   ...novoRascunho(), modelo_id: m.id, assunto: m.assunto, corpo: m.corpo, botao_texto: m.botao_texto || "", botao_url: m.botao_url || "",
-  marca: m.marca || "insightory", imagens: (m.imagens || []).map((i) => ({ ...i })),
+  marca: m.marca || "insightory", imagens: imagensDoModelo(m),
 });
+/** `doModelo`: ao trocar de modelo saem estas; as que juntaste à mão ficam. */
+const imagensDoModelo = (m) => (m.imagens || []).map((i) => ({ ...i, doModelo: true }));
 const inativo = () => [cabecalho("Emails"), h("section", { class: "painel" },
   h("p", { class: "vazio" }, "Os emails ainda não estão ativos na base de dados. Cole o ficheiro sql/emails.sql no SQL Editor do Supabase, carregue em Run e recarregue esta página."))];
 
@@ -561,7 +563,9 @@ function novoEmail(c) {
   r.imagens ||= [];
   const imagensProntas = () => r.imagens.every((i) => i.base64);
   const campoImg = campoImagens(r.imagens, corpo, () => { estado(); previsao(); }, erro, () => r.anexos);
+  // depois de carregar, se as do modelo e as tuas não cabem com os anexos, encolhem como ao juntar
   const carregarImagens = () => completarImagens(c, r.imagens)
+    .then(() => caberNoEmail(r.imagens, r.anexos))
     .then(() => { campoImg.desenhar(); estado(); previsao(); })
     .catch((falha) => { erro.textContent = falha.message; });
   const semRemetente = h("p", { class: "nota" }, remetenteOk ? null : [
@@ -673,7 +677,10 @@ function novoEmail(c) {
     r.modelo_id = modelos.value;
     if (m) {
       Object.assign(r, { assunto: m.assunto, corpo: m.corpo, botao_texto: m.botao_texto || "", botao_url: m.botao_url || "", marca: m.marca || "insightory" });
-      r.imagens.splice(0, r.imagens.length, ...(m.imagens || []).map((i) => ({ ...i }))); // a mesma lista: o campo Imagens segue-a
+      // as do modelo à frente; as que juntaste à mão ficam (sem marca no texto novo, vão para o fim). A mesma lista: o campo Imagens segue-a.
+      const juntas = [...imagensDoModelo(m), ...r.imagens.filter((i) => !i.doModelo)];
+      if (juntas.length > LIMITES_IMAGENS.quantas) erro.textContent = `O modelo e as tuas imagens passam de ${LIMITES_IMAGENS.quantas}: ficaram as primeiras ${LIMITES_IMAGENS.quantas}.`;
+      r.imagens.splice(0, r.imagens.length, ...juntas.slice(0, LIMITES_IMAGENS.quantas));
       campoImg.desenhar();
       escrever(); // os campos passam a mostrar o modelo antes de preencher() os voltar a ler
     }
