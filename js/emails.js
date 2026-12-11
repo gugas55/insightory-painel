@@ -4,7 +4,7 @@ import * as L from "./logic.js";
 import { h, botao, confirmar, tabela } from "./ui.js";
 import { cabecalho, seccao, tabelaEmails, EMAIL } from "./views.js";
 import {
-  validarConteudo, validarAnexos, validarImagens, confirmarTamanhoTotal, formatarTamanho,
+  validarConteudo, validarAnexos, validarImagens, confirmarTamanhoTotal, formatarTamanho, tamanhoBase64,
   TIPOS_ANEXO, TIPOS_IMAGEM, LIMITES_ANEXOS, LIMITES_IMAGENS, MARCA_ALINHAMENTO,
 } from "../supabase/functions/enviar-email/render.js";
 
@@ -48,6 +48,51 @@ async function completarImagens(c, lista) {
   if (!faltam.length) return;
   const lidas = await c.acoes.lerImagens(faltam);
   for (const l of lidas) Object.assign(lista.find((i) => i.caminho === l.caminho) || {}, { base64: l.base64 });
+}
+
+/* Reduzir para caber no email. Cada passo é [largura máxima, qualidade do JPG]; o primeiro aplica-se sempre ao juntar
+ * (o dobro da coluna, para ficar nítida em ecrãs de alta resolução) e os seguintes só se anexos e imagens não couberem.
+ * Reduz-se sempre a partir do ficheiro original, para não perder qualidade a cada passo. Os GIF ficam como estão (podem ser animados). */
+const PASSOS = [[1072, 0.85], [1072, 0.72], [900, 0.68], [720, 0.62], [536, 0.58], [536, 0.45]];
+const bytes = (base64) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+const tipoDe = (nome) => TIPOS_IMAGEM[nome.split(".").pop().toLowerCase()] || "image/png";
+const ehGif = (imagem) => tipoDe(imagem.nome) === "image/gif";
+const transparente = (ctx, largura, altura) => {
+  const { data } = ctx.getImageData(0, 0, largura, altura);
+  for (let p = 3; p < data.length; p += 4) if (data[p] < 255) return true;
+  return false;
+};
+
+async function reduzir(imagem, [larguraMax, qualidade]) {
+  if (ehGif(imagem)) return { ...imagem, tamanho: tamanhoBase64(imagem.base64), largura: imagem.largura ?? await larguraDe(new Blob([bytes(imagem.base64)])) };
+  const original = imagem.original || { nome: imagem.nome, base64: imagem.base64 };
+  const fonte = await createImageBitmap(new Blob([bytes(original.base64)], { type: tipoDe(original.nome) }));
+  const larguraOriginal = fonte.width;
+  const escala = Math.min(1, larguraMax / larguraOriginal);
+  const [largura, altura] = [Math.max(1, Math.round(fonte.width * escala)), Math.max(1, Math.round(fonte.height * escala))];
+  const tela = Object.assign(document.createElement("canvas"), { width: largura, height: altura });
+  const ctx = tela.getContext("2d");
+  ctx.drawImage(fonte, 0, 0, largura, altura);
+  fonte.close();
+  const png = tipoDe(original.nome) === "image/png" && transparente(ctx, largura, altura); // com transparência fica PNG
+  const blob = await new Promise((ok) => tela.toBlob(ok, png ? "image/png" : "image/jpeg", qualidade));
+  const base64 = await lerFicheiro(blob);
+  const tamanhoOriginal = tamanhoBase64(original.base64);
+  // uma imagem já pequena e leve fica como veio
+  if (escala === 1 && tamanhoOriginal <= tamanhoBase64(base64)) return { ...imagem, ...original, original, tamanho: tamanhoOriginal, largura: larguraOriginal };
+  const nome = original.nome.replace(/\.[^.]+$/, "") + (png ? ".png" : ".jpg");
+  // sem caminho: num modelo, a versão reduzida é guardada como ficheiro novo
+  const { caminho, ...resto } = imagem;
+  return { ...resto, nome, base64, tamanho: tamanhoBase64(base64), largura, original };
+}
+
+/** Se anexos e imagens passam do limite, reduz as imagens um passo de cada vez até caberem (ou até não dar mais). */
+async function caberNoEmail(imagens, outros) {
+  const total = () => [...outros, ...imagens].reduce((soma, f) => soma + (f.tamanho || 0), 0);
+  for (const passo of PASSOS.slice(1)) {
+    if (total() <= LIMITES_ANEXOS.total) return;
+    for (let k = 0; k < imagens.length; k += 1) if (imagens[k].base64) imagens[k] = await reduzir(imagens[k], passo);
+  }
 }
 
 const marcaImagem = (n) => `[imagem ${n}]`;
@@ -103,11 +148,14 @@ function campoImagens(lista, corpo, mudou, erro, outros = () => []) {
       e.target.value = "";
       erro.textContent = "";
       try {
-        const novas = await Promise.all(ficheiros.map(async (f) => ({ nome: f.name, base64: await lerFicheiro(f), largura: await larguraDe(f) })));
-        const validas = validarImagens([...lista, ...novas]);
+        validarImagens([...lista, ...ficheiros.map((f) => ({ nome: f.name }))], { semDados: true }); // tipo e quantidade, antes de ler
+        const novas = await Promise.all(ficheiros.map(async (f) => reduzir({ nome: f.name, base64: await lerFicheiro(f) }, PASSOS[0])));
+        const juntas = [...lista, ...novas];
+        await caberNoEmail(juntas, outros());
+        const validas = validarImagens(juntas);
         confirmarTamanhoTotal(outros(), validas);
-        // as que já lá estavam guardam o caminho no depósito (se vieram de um modelo)
-        lista.splice(0, lista.length, ...validas.map(({ nome, base64, tamanho, largura }, k) => ({ ...lista[k], nome, base64, tamanho, largura })));
+        // as que já lá estavam guardam o caminho no depósito (se vieram de um modelo e não foram reduzidas)
+        lista.splice(0, lista.length, ...validas.map(({ nome, base64, tamanho, largura }, k) => ({ ...juntas[k], nome, base64, tamanho, largura })));
       } catch (falha) {
         erro.textContent = falha.message;
       }
@@ -118,7 +166,7 @@ function campoImagens(lista, corpo, mudou, erro, outros = () => []) {
   desenhar();
   return { elemento: h("div", null, escolher, itens), desenhar };
 }
-const AJUDA_IMAGENS = `PNG, JPG ou GIF, até ${LIMITES_IMAGENS.quantas}. Ficam no fim do texto; para pôr uma noutro sítio, deixa o cursor no texto e carrega em "Pôr no cursor". Contam para o limite de ${formatarTamanho(LIMITES_ANEXOS.total)} com os anexos.`;
+const AJUDA_IMAGENS = `PNG, JPG ou GIF, até ${LIMITES_IMAGENS.quantas}. Ficam no fim do texto; para pôr uma noutro sítio, deixa o cursor no texto e carrega em "Pôr no cursor". Se não couberem com os anexos em ${formatarTamanho(LIMITES_ANEXOS.total)}, são reduzidas automaticamente (os GIF não).`;
 
 /** Enquanto o assunto ou o texto estão vazios, a pré-visualização mostra um exemplo no lugar deles:
  *  vê-se logo o cabeçalho, a assinatura e o rodapé, e o exemplo vai sendo trocado pelo que escreves. */
@@ -490,8 +538,10 @@ function novoEmail(c) {
       try {
         const novos = await Promise.all(ficheiros.map(async (f) => ({ nome: f.name, base64: await lerFicheiro(f) })));
         const validos = validarAnexos([...r.anexos, ...novos].map(({ nome, base64 }) => ({ nome, base64 })));
+        await caberNoEmail(r.imagens, validos); // se não cabem, as imagens do corpo encolhem antes de recusar
         confirmarTamanhoTotal(validos, r.imagens.map((i) => ({ tamanho: i.tamanho || 0 })));
         r.anexos = validos;
+        campoImg.desenhar();
       } catch (falha) {
         erro.textContent = falha.message;
       }
