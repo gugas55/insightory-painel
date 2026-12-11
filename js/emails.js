@@ -554,6 +554,8 @@ function novoEmail(c) {
   const aviso = h("p", { class: "nota" });
   const falta = h("p", { class: "erro", role: "alert" });
   const erro = h("p", { class: "erro", role: "alert" });
+  const avisoFuncao = h("p", { class: "erro", role: "alert" });
+  let funcaoSemImagens = false; // decidido na pré-visualização feita pelo servidor
 
   // imagens no corpo: as de um modelo chegam sem o conteúdo e vão-se buscar ao depósito
   r.imagens ||= [];
@@ -595,7 +597,10 @@ function novoEmail(c) {
         ? "Este cliente é uma pessoa singular. Em geral, o envio de emails comerciais a pessoas singulares exige consentimento prévio: confirma a base legal antes de enviar."
         : "O tipo deste cliente (empresa ou pessoa singular) ainda não está definido. Define-o na ficha do cliente e confirma a base legal antes de enviar.";
     botaoMal.textContent = problemaBotao(r.botao_texto, r.botao_url) || "";
-    enviar.disabled = teste.disabled = !(k && r.assunto.trim() && r.corpo.trim() && !emFalta.length && remetenteOk && !botaoMal.textContent && imagensProntas());
+    avisoFuncao.textContent = funcaoSemImagens
+      ? "A função de envio no Supabase ainda não tem as imagens: o email sairia sem elas. Volta a publicar a função enviar-email (ou tira as imagens) para poder enviar."
+      : "";
+    enviar.disabled = teste.disabled = !(k && r.assunto.trim() && r.corpo.trim() && !emFalta.length && remetenteOk && !botaoMal.textContent && imagensProntas() && !funcaoSemImagens);
   };
 
   // na pré-visualização as imagens seguem só com o nome e a largura; o conteúdo vai no envio
@@ -613,8 +618,14 @@ function novoEmail(c) {
         // sem assunto ou texto, um exemplo no lugar deles (feito aqui: o servidor só pré-visualiza emails completos)
         const completo = r.assunto.trim() && r.corpo.trim() && !problemaBotao(r.botao_texto, r.botao_url);
         if (!imagensProntas()) { previa.avisar("A carregar as imagens do modelo…"); return; }
-        const resposta = r.contacto_id && completo ? await c.acoes.previsualizarEmail(pedido()) : { html: await htmlLocal(c, comExemplo(pedido()), r.imagens) };
+        const doServidor = Boolean(r.contacto_id && completo);
+        let resposta = doServidor ? await c.acoes.previsualizarEmail(pedido()) : { html: await htmlLocal(c, comExemplo(pedido()), r.imagens) };
+        // uma função enviar-email anterior às imagens ignora-as e o email sairia sem elas: vê-se aqui e trava-se o envio
+        const semImagens = doServidor && r.imagens.length > 0 && !resposta.html.includes("cid:imagem");
+        if (semImagens) resposta = { ...resposta, html: await htmlLocal(c, comExemplo(pedido()), r.imagens) };
         if (minha !== versao) return;
+        funcaoSemImagens = semImagens;
+        estado();
         de = resposta.de || de;
         previa.mostrar(comImagens(resposta.html, r.imagens), comExemplo(r).assunto.trim(), r.anexos);
       } catch (falha) {
@@ -707,7 +718,7 @@ function novoEmail(c) {
           botaoMal,
           campo("Anexos (opcional)", "anexos", h("div", null, escolherAnexos, listaAnexos),
             `PDF, Word, Excel, PowerPoint, texto ou imagens. Até ${LIMITES_ANEXOS.quantos} ficheiros e ${formatarTamanho(LIMITES_ANEXOS.total)} no total.`),
-          h("div", { class: "campo campo--largo" }, aviso, falta, semRemetente, erro)),
+          h("div", { class: "campo campo--largo" }, aviso, falta, semRemetente, avisoFuncao, erro)),
         h("footer", { class: "painel__rodape" },
           enviar, teste, botao("Guardar como modelo", guardarComoModelo, "btn--linha"),
           h("span", { class: "folga" }),
