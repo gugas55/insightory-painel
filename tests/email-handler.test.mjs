@@ -274,3 +274,19 @@ test("enviar: anexos seguem para a Microsoft e só o nome e o tamanho ficam no r
   assert.equal(recusa.estado, 400);
   assert.equal(mau.enviados.length + mau.emails.length, 0);
 });
+
+test("imagens: seguem em linha no envio, ficam no registo como imagens e a pré-visualização não precisa dos ficheiros", async () => {
+  const { deps, emails, enviados } = criarDeps();
+  const r = await corre(pedido({ corpo: "Olá.\n\n[imagem 1]", imagens: [{ nome: "campanha.png", base64: "iVBORw==", largura: 800 }] }), deps);
+  assert.equal(r.estado, 200);
+  assert.equal(enviados[0].imagens[0].base64, "iVBORw==");
+  assert.match(enviados[0].html, /src="cid:imagem1" width="536"/);
+  assert.deepEqual(emails[0].anexos, [{ nome: "campanha.png", tamanho: 4, imagem: true }]);
+
+  const previa = await corre(pedido({ acao: "pre-visualizar", imagens: [{ nome: "campanha.png", largura: 300 }] }), criarDeps().deps);
+  assert.equal(previa.estado, 200);
+  assert.match(previa.json.html, /src="cid:imagem1" width="300"/);
+
+  const semFicheiro = await corre(pedido({ imagens: [{ nome: "campanha.png", largura: 300 }] }), criarDeps().deps);
+  assert.equal(semFicheiro.estado, 400);
+});

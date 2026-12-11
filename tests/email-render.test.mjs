@@ -160,3 +160,33 @@ test("formatação: negrito, itálico, sublinhado, alinhamento e listas, sempre 
   assert.ok(html.includes("[outro] fica literal"));
   assert.doesNotMatch(html, /<b>|<i>/);
 });
+
+test("validarImagens: PNG, JPG ou GIF, largura limitada à coluna, sem dados na pré-visualização", async () => {
+  const { validarImagens, confirmarTamanhoTotal, LARGURA_IMAGEM } = await import("../supabase/functions/enviar-email/render.js");
+  assert.deepEqual(validarImagens(undefined), []);
+  const [grande, pequena] = validarImagens([{ nome: "Campanha.PNG", base64: "iVBORw==", largura: 1200 }, { nome: "selo.gif", base64: "R0lGOA==", largura: 120 }]);
+  assert.equal(grande.tipo, "image/png");
+  assert.equal(grande.largura, LARGURA_IMAGEM);
+  assert.equal(pequena.largura, 120);
+  assert.equal(validarImagens([{ nome: "a.jpg", base64: "AAAA" }])[0].largura, LARGURA_IMAGEM); // sem largura: a da coluna
+  assert.throws(() => validarImagens([{ nome: "proposta.pdf", base64: "AAAA" }]), /PNG, JPG ou GIF/);
+  assert.throws(() => validarImagens([{ nome: "a.png", base64: "" }]), /não se conseguiu ler/);
+  assert.throws(() => validarImagens(Array.from({ length: 6 }, (_, i) => ({ nome: `${i}.png`, base64: "AAAA" }))), /No máximo 5/);
+  assert.deepEqual(validarImagens([{ nome: "a.png", largura: 300 }], { semDados: true })[0], { nome: "a.png", tipo: "image/png", base64: "", tamanho: 0, largura: 300 });
+  const metade = { tamanho: LIMITES_ANEXOS.total / 2 + 1 };
+  assert.throws(() => confirmarTamanhoTotal([metade], [metade]), /Anexos e imagens passam/);
+  assert.doesNotThrow(() => confirmarTamanhoTotal([metade], []));
+});
+
+test("montarHtml: imagens no fim do texto, ou onde está a marca [imagem N]", () => {
+  const imagens = [{ src: "cid:imagem1", largura: 536, nome: "campanha.png" }, { src: "cid:imagem2", largura: 200, nome: "selo.png" }];
+  const html = montarHtml({ assunto: "a", corpo: "Primeiro.\n\n[centro] [imagem 2]\n\nÚltimo.", imagens }, remetente, logo);
+  const [i1, i2, primeiro, ultimo] = ["cid:imagem1", "cid:imagem2", "Primeiro.", "Último."].map((t) => html.indexOf(t));
+  assert.ok(primeiro < i2 && i2 < ultimo, "a imagem 2 fica onde está a marca");
+  assert.ok(ultimo < i1, "a imagem 1, sem marca, fica no fim do texto");
+  assert.match(html, /<td align="center"><img src="cid:imagem2" width="200" alt="selo"/);
+  assert.ok(!html.includes("[imagem"), "a marca não aparece no email");
+  assert.throws(() => montarHtml({ assunto: "a", corpo: "[imagem 3]", imagens }, remetente, logo), /só tem 2 imagens/);
+  assert.throws(() => montarHtml({ assunto: "a", corpo: "[imagem 1]" }, remetente, logo), /não tem imagens/);
+  assert.ok(montarHtml({ assunto: "a", corpo: "Veja [imagem 1] aqui." , imagens }, remetente, logo).includes("Veja [imagem 1] aqui."), "a marca a meio de uma frase fica como texto");
+});

@@ -3,13 +3,21 @@
 import * as L from "./logic.js";
 import { h, botao, confirmar, tabela } from "./ui.js";
 import { cabecalho, seccao, tabelaEmails, EMAIL } from "./views.js";
-import { validarConteudo, validarAnexos, formatarTamanho, TIPOS_ANEXO, LIMITES_ANEXOS, MARCA_ALINHAMENTO } from "../supabase/functions/enviar-email/render.js";
+import {
+  validarConteudo, validarAnexos, validarImagens, confirmarTamanhoTotal, formatarTamanho,
+  TIPOS_ANEXO, TIPOS_IMAGEM, LIMITES_ANEXOS, LIMITES_IMAGENS, MARCA_ALINHAMENTO,
+} from "../supabase/functions/enviar-email/render.js";
 
 /** As marcas com cabeçalho próprio no email (os logótipos estão em supabase/functions/enviar-email/logo.js). */
 const MARCAS_EMAIL = { insightory: "Insightory.Lab", hotelsolutions: "Hotel Solutions.Lab" };
 const achar = (lista, id) => lista.find((x) => x.id === id);
 const porNome = (a, b) => a.nome.localeCompare(b.nome, "pt");
-const novoRascunho = () => ({ contacto_id: "", proposta_id: "", modelo_id: "", assunto: "", corpo: "", botao_texto: "", botao_url: "", marca: "insightory", anexos: [], chave: crypto.randomUUID() });
+const novoRascunho = () => ({ contacto_id: "", proposta_id: "", modelo_id: "", assunto: "", corpo: "", botao_texto: "", botao_url: "", marca: "insightory", anexos: [], imagens: [], chave: crypto.randomUUID() });
+/** O rascunho que nasce de um modelo. As imagens vêm sem o conteúdo: o ecrã de envio vai buscá-lo ao depósito. */
+const rascunhoDoModelo = (m) => ({
+  ...novoRascunho(), modelo_id: m.id, assunto: m.assunto, corpo: m.corpo, botao_texto: m.botao_texto || "", botao_url: m.botao_url || "",
+  marca: m.marca || "insightory", imagens: (m.imagens || []).map((i) => ({ ...i })),
+});
 const inativo = () => [cabecalho("Emails"), h("section", { class: "painel" },
   h("p", { class: "vazio" }, "Os emails ainda não estão ativos na base de dados. Cole o ficheiro sql/emails.sql no SQL Editor do Supabase, carregue em Run e recarregue esta página."))];
 
@@ -17,12 +25,100 @@ const inativo = () => [cabecalho("Emails"), h("section", { class: "painel" },
 
 /** O mesmo HTML que a função monta no servidor (render.js é partilhado), feito aqui para pré-visualizar sem contacto nem rede.
  *  Os {{campos}} ficam à vista; a validação é a mesma do servidor (assunto, tamanhos, botão). */
-async function htmlLocal(c, conteudo) {
+async function htmlLocal(c, conteudo, imagens = []) {
   const [R, Lg] = await Promise.all([import("../supabase/functions/enviar-email/render.js"), import("../supabase/functions/enviar-email/logo.js")]);
   const v = R.validarConteudo(conteudo, { permitirCampos: true });
+  v.imagens = imagens.map((i) => ({ src: dadosImagem(i), largura: i.largura, nome: i.nome }));
   const marca = Lg.MARCAS[v.marca];
   return R.montarHtml(v, c.d.remetente, { ...marca, src: `data:image/png;base64,${marca.base64}` });
 }
+
+/* ---------- imagens no corpo do email ---------- */
+// Cada imagem é {nome, base64, tamanho, largura} e, se já está guardada num modelo, {caminho}.
+// No email ficam no fim do texto, ou onde estiver a marca [imagem N] (render.js).
+
+const dadosImagem = (i) => `data:${TIPOS_IMAGEM[i.nome.split(".").pop().toLowerCase()] || "image/png"};base64,${i.base64}`;
+/** A pré-visualização do servidor traz cid:imagemN; aqui trocam-se pelas imagens que o painel já tem. */
+const comImagens = (html, imagens) => imagens.reduce((texto, i, n) => (i.base64 ? texto.replaceAll(`src="cid:imagem${n + 1}"`, `src="${dadosImagem(i)}"`) : texto), html);
+/** A largura real, para o email não esticar uma imagem pequena. */
+const larguraDe = (ficheiro) => createImageBitmap(ficheiro).then((b) => { const largura = b.width; b.close(); return largura; }).catch(() => undefined);
+/** Vai buscar ao depósito o conteúdo das imagens que ainda não o têm (as de um modelo). Altera a lista. */
+async function completarImagens(c, lista) {
+  const faltam = lista.filter((i) => !i.base64 && i.caminho);
+  if (!faltam.length) return;
+  const lidas = await c.acoes.lerImagens(faltam);
+  for (const l of lidas) Object.assign(lista.find((i) => i.caminho === l.caminho) || {}, { base64: l.base64 });
+}
+
+const marcaImagem = (n) => `[imagem ${n}]`;
+/** Ao remover a imagem n, a marca dela sai do texto e as das seguintes descem um número. */
+const tirarMarca = (texto, n) => texto
+  .replace(/\[imagem (\d+)\]/g, (marca, k) => (Number(k) === n ? "" : Number(k) > n ? marcaImagem(Number(k) - 1) : marca))
+  .replace(/\n{3,}/g, "\n\n");
+
+/** Põe a marca da imagem n onde está o cursor, num parágrafo só dela; se já estava noutro sítio, sai de lá. */
+function porNoCursor(el, n) {
+  const marca = marcaImagem(n);
+  let cursor = el.selectionStart ?? el.value.length;
+  const partes = el.value.split(marca);
+  let texto = partes[0];
+  for (let k = 1; k < partes.length; k += 1) {
+    const onde = texto.length; // a marca antiga começava aqui: o cursor depois dela recua
+    if (cursor >= onde + marca.length) cursor -= marca.length;
+    else if (cursor > onde) cursor = onde;
+    texto += partes[k];
+  }
+  const antes = texto.slice(0, cursor).replace(/[ \t]+$/, "");
+  const depois = texto.slice(cursor).replace(/^[ \t]+/, "");
+  const separar = (lado, fim) => (!lado ? "" : (fim ? /\n\n$/ : /^\n\n/).test(lado) ? "" : (fim ? /\n$/ : /^\n/).test(lado) ? "\n" : "\n\n");
+  el.value = `${antes}${separar(antes, true)}${marca}${separar(depois, false)}${depois}`;
+  const fim = antes.length + separar(antes, true).length + marca.length;
+  el.setSelectionRange(fim, fim);
+  el.focus();
+  avisarMudanca(el);
+}
+
+/** O campo "Imagens": escolher ficheiros, pôr cada um no cursor do texto, remover. `lista` é alterada aqui;
+ *  `outros()` são os anexos, que contam para o mesmo limite de tamanho. */
+function campoImagens(lista, corpo, mudou, erro, outros = () => []) {
+  const itens = h("ul", { class: "anexos" });
+  const desenhar = () => itens.replaceChildren(...lista.map((i, n) => h("li", null,
+    h("span", { class: "anexos__marca" }, marcaImagem(n + 1)),
+    h("span", { class: "anexos__nome" }, i.nome),
+    h("small", null, i.tamanho ? formatarTamanho(i.tamanho) : ""),
+    h("button", { type: "button", class: "anexos__remover", title: "Põe a imagem no texto, onde está o cursor",
+      onmousedown: (e) => e.preventDefault(), onclick: () => porNoCursor(corpo, n + 1) }, "Pôr no cursor"),
+    h("button", { type: "button", class: "anexos__remover", "aria-label": `Remover ${i.nome}`,
+      onclick: () => {
+        lista.splice(n, 1);
+        corpo.value = tirarMarca(corpo.value, n + 1);
+        avisarMudanca(corpo);
+        desenhar();
+        mudou();
+      } }, "Remover"))));
+  const escolher = h("input", {
+    type: "file", multiple: true, accept: Object.keys(TIPOS_IMAGEM).map((e) => `.${e}`).join(","), "aria-label": "Juntar imagens",
+    onchange: async (e) => {
+      const ficheiros = [...e.target.files];
+      e.target.value = "";
+      erro.textContent = "";
+      try {
+        const novas = await Promise.all(ficheiros.map(async (f) => ({ nome: f.name, base64: await lerFicheiro(f), largura: await larguraDe(f) })));
+        const validas = validarImagens([...lista, ...novas]);
+        confirmarTamanhoTotal(outros(), validas);
+        // as que já lá estavam guardam o caminho no depósito (se vieram de um modelo)
+        lista.splice(0, lista.length, ...validas.map(({ nome, base64, tamanho, largura }, k) => ({ ...lista[k], nome, base64, tamanho, largura })));
+      } catch (falha) {
+        erro.textContent = falha.message;
+      }
+      desenhar();
+      mudou();
+    },
+  });
+  desenhar();
+  return { elemento: h("div", null, escolher, itens), desenhar };
+}
+const AJUDA_IMAGENS = `PNG, JPG ou GIF, até ${LIMITES_IMAGENS.quantas}. Ficam no fim do texto; para pôr uma noutro sítio, deixa o cursor no texto e carrega em "Pôr no cursor". Contam para o limite de ${formatarTamanho(LIMITES_ANEXOS.total)} com os anexos.`;
 
 /** Enquanto o assunto ou o texto estão vazios, a pré-visualização mostra um exemplo no lugar deles:
  *  vê-se logo o cabeçalho, a assinatura e o rodapé, e o exemplo vai sendo trocado pelo que escreves. */
@@ -185,6 +281,8 @@ function paginaModelo(c, id) {
   const erro = h("p", { class: "erro", role: "alert" });
   const botaoMal = avisoBotao();
   const valores = () => Object.fromEntries(Object.entries(ctl).map(([k, el]) => [k, el.value.trim()]));
+  // as imagens de um modelo guardado chegam sem o conteúdo: vai-se buscá-lo ao depósito
+  const imagens = (m.imagens || []).map((i) => ({ ...i }));
   let tempo;
   const atualizar = () => {
     clearTimeout(tempo);
@@ -192,28 +290,42 @@ function paginaModelo(c, id) {
       if (!previa.ligada()) return;
       const atuais = valores();
       botaoMal.textContent = problemaBotao(atuais.botao_texto, atuais.botao_url) || "";
+      if (imagens.some((i) => !i.base64)) { previa.avisar("A carregar as imagens do modelo…"); return; }
       const v = comExemplo(atuais);
-      try { previa.mostrar(await htmlLocal(c, v), v.assunto); } catch (falha) { previa.avisar(falha.message); }
+      try { previa.mostrar(await htmlLocal(c, v, imagens), v.assunto); } catch (falha) { previa.avisar(falha.message); }
     }, 300);
   };
   for (const el of Object.values(ctl)) el.addEventListener("input", atualizar);
+  const campoImg = campoImagens(imagens, ctl.corpo, atualizar, erro);
+  completarImagens(c, imagens).then(() => { campoImg.desenhar(); atualizar(); }).catch((falha) => { erro.textContent = falha.message; });
 
   const sair = () => { c.estado.modeloNovo = null; c.estado.voltarModelo = null; c.acoes.ir(voltar); };
   async function guardar() {
     const v = valores();
     erro.textContent = "";
     if (!v.nome) { erro.textContent = "Dá um nome ao modelo."; return; }
+    if (imagens.some((i) => !i.base64)) { erro.textContent = "Espera que as imagens do modelo acabem de carregar."; return; }
+    let guardadas = [];
     try {
-      await htmlLocal(c, v); // as mesmas regras do envio: assunto, texto, botão com https
-      await c.acoes.guardar("modelos", { ...v, botao_texto: v.botao_texto || null, botao_url: v.botao_url || null }, novo ? undefined : id);
+      await htmlLocal(c, v, imagens); // as mesmas regras do envio: assunto, texto, botão com https, marcas [imagem N]
+      // primeiro os ficheiros novos, depois o modelo; as imagens que saíram apagam-se no fim
+      guardadas = await c.acoes.guardarImagens(imagens);
+      const comImagensGuardadas = guardadas.length || m.imagens?.length ? { imagens: guardadas.length ? guardadas : null } : {};
+      await c.acoes.guardar("modelos", { ...v, botao_texto: v.botao_texto || null, botao_url: v.botao_url || null, ...comImagensGuardadas }, novo ? undefined : id);
+      c.acoes.removerImagens((m.imagens || []).filter((i) => !guardadas.some((g) => g.caminho === i.caminho)).map((i) => i.caminho));
       sair();
     } catch (falha) {
+      const antigas = new Set(imagens.map((i) => i.caminho).filter(Boolean));
+      c.acoes.removerImagens(guardadas.filter((g) => !antigas.has(g.caminho)).map((g) => g.caminho));
       erro.textContent = falha.message;
     }
   }
   const usar = () => {
-    c.estado.rascunho = { ...novoRascunho(), modelo_id: m.id, assunto: m.assunto, corpo: m.corpo, botao_texto: m.botao_texto || "", botao_url: m.botao_url || "", marca: m.marca || "insightory" };
+    c.estado.rascunho = rascunhoDoModelo(m);
     c.acoes.ir("/emails/novo");
+  };
+  const apagar = async () => {
+    if (await c.acoes.apagar("modelos", id, `Apagar o modelo "${m.nome}"?`, "/emails")) c.acoes.removerImagens((m.imagens || []).map((i) => i.caminho));
   };
 
   const campo = campoEmail("modelo");
@@ -228,6 +340,7 @@ function paginaModelo(c, id) {
           campo("Cabeçalho", "marca", ctl.marca, "A marca no topo do email. Ao usar o modelo, o email fica com este cabeçalho.", false),
           campo("Assunto", "assunto", ctl.assunto),
           campo("Texto", "corpo", editor(ctl.corpo, [ctl.assunto, ctl.botao_texto]), AJUDA_MODELO),
+          campo("Imagens (opcional)", "imagens", campoImg.elemento, AJUDA_IMAGENS),
           campo("Texto do botão (opcional)", "botao-texto", ctl.botao_texto, null, false),
           campo("Endereço do botão (https)", "botao-url", ctl.botao_url, null, false),
           botaoMal,
@@ -236,7 +349,7 @@ function paginaModelo(c, id) {
           botao(novo ? "Criar modelo" : "Guardar", guardar, "btn--cheio"),
           botao("Cancelar", sair, "btn--linha"),
           h("span", { class: "folga" }),
-          novo ? null : botao("Apagar modelo", () => c.acoes.apagar("modelos", id, `Apagar o modelo "${m.nome}"?`, "/emails"), "btn--texto"))),
+          novo ? null : botao("Apagar modelo", apagar, "btn--texto"))),
       previa.seccao),
   ];
 }
@@ -259,7 +372,7 @@ export function emails(c) {
   desenhar();
 
   const usar = (m) => {
-    c.estado.rascunho = { ...novoRascunho(), modelo_id: m.id, assunto: m.assunto, corpo: m.corpo, botao_texto: m.botao_texto || "", botao_url: m.botao_url || "", marca: m.marca || "insightory" };
+    c.estado.rascunho = rascunhoDoModelo(m);
     c.acoes.ir("/emails/novo");
   };
   return [
@@ -297,7 +410,10 @@ function detalheEmail(c, id) {
     ["Cliente", cliente && h("a", { href: `/clientes/${cliente.id}` }, cliente.nome)],
     ["Estado", h("span", { class: `estado estado--${estado}` }, EMAIL[estado])],
     ["Data", quando],
-    ["Anexos", e.anexos?.length ? e.anexos.map((a) => `${a.nome} (${formatarTamanho(a.tamanho)})`).join(", ") : null],
+    ...[["Anexos", false], ["Imagens", true]].map(([titulo, imagem]) => {
+      const lista = (e.anexos || []).filter((a) => Boolean(a.imagem) === imagem);
+      return [titulo, lista.length ? lista.map((a) => `${a.nome} (${formatarTamanho(a.tamanho)})`).join(", ") : null];
+    }),
     ["Erro", e.estado === "falhou" ? e.erro : null],
   ].filter(([, v]) => v);
   return [
@@ -373,7 +489,9 @@ function novoEmail(c) {
       erro.textContent = "";
       try {
         const novos = await Promise.all(ficheiros.map(async (f) => ({ nome: f.name, base64: await lerFicheiro(f) })));
-        r.anexos = validarAnexos([...r.anexos, ...novos].map(({ nome, base64 }) => ({ nome, base64 })));
+        const validos = validarAnexos([...r.anexos, ...novos].map(({ nome, base64 }) => ({ nome, base64 })));
+        confirmarTamanhoTotal(validos, r.imagens.map((i) => ({ tamanho: i.tamanho || 0 })));
+        r.anexos = validos;
       } catch (falha) {
         erro.textContent = falha.message;
       }
@@ -386,6 +504,14 @@ function novoEmail(c) {
   const aviso = h("p", { class: "nota" });
   const falta = h("p", { class: "erro", role: "alert" });
   const erro = h("p", { class: "erro", role: "alert" });
+
+  // imagens no corpo: as de um modelo chegam sem o conteúdo e vão-se buscar ao depósito
+  r.imagens ||= [];
+  const imagensProntas = () => r.imagens.every((i) => i.base64);
+  const campoImg = campoImagens(r.imagens, corpo, () => { estado(); previsao(); }, erro, () => r.anexos);
+  const carregarImagens = () => completarImagens(c, r.imagens)
+    .then(() => { campoImg.desenhar(); estado(); previsao(); })
+    .catch((falha) => { erro.textContent = falha.message; });
   const semRemetente = h("p", { class: "nota" }, remetenteOk ? null : [
     "Preenche a designação e o NIF em ", h("a", { href: "/definicoes" }, "Definições"), " (Remetente dos emails) para poder enviar."]);
   const previa = painelPrevisao("A preparar a pré-visualização…");
@@ -419,10 +545,12 @@ function novoEmail(c) {
         ? "Este cliente é uma pessoa singular. Em geral, o envio de emails comerciais a pessoas singulares exige consentimento prévio: confirma a base legal antes de enviar."
         : "O tipo deste cliente (empresa ou pessoa singular) ainda não está definido. Define-o na ficha do cliente e confirma a base legal antes de enviar.";
     botaoMal.textContent = problemaBotao(r.botao_texto, r.botao_url) || "";
-    enviar.disabled = teste.disabled = !(k && r.assunto.trim() && r.corpo.trim() && !emFalta.length && remetenteOk && !botaoMal.textContent);
+    enviar.disabled = teste.disabled = !(k && r.assunto.trim() && r.corpo.trim() && !emFalta.length && remetenteOk && !botaoMal.textContent && imagensProntas());
   };
 
-  const pedido = () => ({ contacto_id: r.contacto_id, proposta_id: r.proposta_id || null, assunto: r.assunto, corpo: r.corpo, botao_texto: r.botao_texto || null, botao_url: r.botao_url || null, marca: r.marca });
+  // na pré-visualização as imagens seguem só com o nome e a largura; o conteúdo vai no envio
+  const pedido = () => ({ contacto_id: r.contacto_id, proposta_id: r.proposta_id || null, assunto: r.assunto, corpo: r.corpo, botao_texto: r.botao_texto || null, botao_url: r.botao_url || null, marca: r.marca,
+    imagens: r.imagens.map(({ nome, largura }) => ({ nome, largura })) });
   const previsao = () => {
     clearTimeout(tempo);
     tempo = setTimeout(async () => {
@@ -434,10 +562,11 @@ function novoEmail(c) {
         // sem contacto (por exemplo ao usar um modelo), vê-se já como fica, com os {{campos}} à vista
         // sem assunto ou texto, um exemplo no lugar deles (feito aqui: o servidor só pré-visualiza emails completos)
         const completo = r.assunto.trim() && r.corpo.trim() && !problemaBotao(r.botao_texto, r.botao_url);
-        const resposta = r.contacto_id && completo ? await c.acoes.previsualizarEmail(pedido()) : { html: await htmlLocal(c, comExemplo(pedido())) };
+        if (!imagensProntas()) { previa.avisar("A carregar as imagens do modelo…"); return; }
+        const resposta = r.contacto_id && completo ? await c.acoes.previsualizarEmail(pedido()) : { html: await htmlLocal(c, comExemplo(pedido()), r.imagens) };
         if (minha !== versao) return;
         de = resposta.de || de;
-        previa.mostrar(resposta.html, comExemplo(r).assunto.trim(), r.anexos);
+        previa.mostrar(comImagens(resposta.html, r.imagens), comExemplo(r).assunto.trim(), r.anexos);
       } catch (falha) {
         if (minha === versao) previa.avisar(falha.message);
       }
@@ -446,6 +575,7 @@ function novoEmail(c) {
 
   /** Os ficheiros só seguem no envio; a pré-visualização não precisa deles. */
   const comAnexos = () => r.anexos.map(({ nome, base64 }) => ({ nome, base64 }));
+  const comFicheirosDasImagens = () => r.imagens.map(({ nome, base64, largura }) => ({ nome, base64, largura }));
   async function submeter(acao) {
     ler();
     erro.textContent = "";
@@ -454,10 +584,10 @@ function novoEmail(c) {
     enviar.disabled = teste.disabled = true;
     try {
       if (acao === "teste") {
-        const resposta = await c.acoes.enviarTeste({ ...pedido(), anexos: comAnexos() });
+        const resposta = await c.acoes.enviarTeste({ ...pedido(), anexos: comAnexos(), imagens: comFicheirosDasImagens() });
         c.acoes.avisar(`Teste enviado para ${resposta.para}`);
       } else {
-        await c.acoes.enviarEmail({ ...pedido(), anexos: comAnexos(), chave: r.chave });
+        await c.acoes.enviarEmail({ ...pedido(), anexos: comAnexos(), imagens: comFicheirosDasImagens(), chave: r.chave });
         c.estado.rascunho = null;
         c.acoes.avisar("Email enviado");
         c.acoes.ir("/emails");
@@ -482,9 +612,12 @@ function novoEmail(c) {
     r.modelo_id = modelos.value;
     if (m) {
       Object.assign(r, { assunto: m.assunto, corpo: m.corpo, botao_texto: m.botao_texto || "", botao_url: m.botao_url || "", marca: m.marca || "insightory" });
+      r.imagens.splice(0, r.imagens.length, ...(m.imagens || []).map((i) => ({ ...i }))); // a mesma lista: o campo Imagens segue-a
+      campoImg.desenhar();
       escrever(); // os campos passam a mostrar o modelo antes de preencher() os voltar a ler
     }
     preencher(); estado(); previsao();
+    if (m) carregarImagens();
   });
   for (const el of [assunto, corpo, botaoTexto, botaoUrl]) el.addEventListener("input", () => { estado(); previsao(); });
   marca.addEventListener("change", () => { ler(); previsao(); });
@@ -492,7 +625,9 @@ function novoEmail(c) {
   const guardarComoModelo = () => {
     ler();
     const v = valores();
-    c.estado.modeloNovo = { assunto: L.paraModelo(r.assunto, v), corpo: L.paraModelo(r.corpo, v), botao_texto: L.paraModelo(r.botao_texto, v), botao_url: r.botao_url, marca: r.marca };
+    c.estado.modeloNovo = { assunto: L.paraModelo(r.assunto, v), corpo: L.paraModelo(r.corpo, v), botao_texto: L.paraModelo(r.botao_texto, v), botao_url: r.botao_url, marca: r.marca,
+      // sem o caminho: o modelo novo guarda as suas próprias cópias, para apagar um modelo não levar as imagens de outro
+      imagens: r.imagens.filter((i) => i.base64).map(({ caminho, ...imagem }) => imagem) };
     c.estado.voltarModelo = "/emails/novo"; // o rascunho fica em c.estado e reaparece ao voltar
     c.acoes.ir("/emails/modelos/novo");
   };
@@ -501,6 +636,7 @@ function novoEmail(c) {
   preencher(); // o mês, o ano e a data sabem-se sempre; o resto quando houver contacto
   estado();
   previsao();
+  carregarImagens();
 
   return [
     h("p", { class: "voltar" }, h("a", { href: "/emails" }, "← Emails")),
@@ -515,6 +651,7 @@ function novoEmail(c) {
           campo("Assunto", "assunto", assunto),
           campo("Texto", "corpo", editor(corpo, [assunto, botaoTexto], (nome) => valores()[nome]),
             "Os campos entram onde está o cursor, já com os dados do contacto escolhido. Parágrafos separados por uma linha em branco."),
+          campo("Imagens (opcional)", "imagens", campoImg.elemento, AJUDA_IMAGENS),
           campo("Texto do botão (opcional)", "botao-texto", botaoTexto, null, false),
           campo("Endereço do botão (https)", "botao-url", botaoUrl, null, false),
           botaoMal,

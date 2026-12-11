@@ -150,3 +150,12 @@ test("enviar: os anexos seguem a seguir ao logótipo, como ficheiros normais", a
     "@odata.type": "#microsoft.graph.fileAttachment", name: "Proposta.pdf", contentType: "application/pdf", contentBytes: "JVBERg==", isInline: false,
   });
 });
+
+test("enviar: as imagens do corpo seguem em linha, com cid:imagemN", async () => {
+  const { pedir, chamadas } = falso([TOKEN, [202]]);
+  await criarGraph(config(pedir)).enviar({ ...mensagem, imagens: [{ nome: "campanha.png", tipo: "image/png", base64: "iVBORw==" }] });
+  const { attachments } = JSON.parse(chamadas[1].opcoes.body).message;
+  assert.deepEqual(attachments[1], {
+    "@odata.type": "#microsoft.graph.fileAttachment", name: "campanha.png", contentType: "image/png", contentBytes: "iVBORw==", isInline: true, contentId: "imagem1",
+  });
+});

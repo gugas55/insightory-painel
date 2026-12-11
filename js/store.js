@@ -9,6 +9,20 @@ const DEPOSITO = "painel-faturas";
 const SEM_CUSTOS = "Os custos ainda não estão ativos na base de dados (correr sql/custos.sql).";
 const SEM_EMAILS = "Os emails ainda não estão ativos na base de dados (correr sql/emails.sql).";
 const pasta = (tabela, id) => (tabela === "custos" ? `custos/${id}` : id);
+const DEPOSITO_IMAGENS = "painel-imagens";
+const SEM_IMAGENS = "As imagens dos emails ainda não estão ativas na base de dados (correr sql/emails-imagens.sql).";
+
+/* As imagens dos modelos andam em base64 no painel (é assim que seguem para a função) e em ficheiro no depósito. */
+const paraBlob = (base64, tipo) => new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type: tipo });
+const paraBase64 = (blob) => new Promise((ok, falha) => {
+  const leitor = new FileReader();
+  leitor.onload = () => ok(String(leitor.result).split(",")[1] || "");
+  leitor.onerror = () => falha(new Error("Não foi possível ler uma imagem do modelo."));
+  leitor.readAsDataURL(blob);
+});
+const tipoImagem = (nome) => ({ png: "image/png", gif: "image/gif" })[nome.split(".").pop().toLowerCase()] || "image/jpeg";
+/** O que fica guardado no modelo: sem o conteúdo do ficheiro. */
+const semDados = ({ nome, caminho, tamanho, largura }) => ({ nome, caminho, tamanho, largura });
 
 /** Nome do ficheiro sem acentos nem símbolos, para servir de caminho no depósito. */
 const nomeSeguro = (nome) => nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(-80) || "fatura";
@@ -18,6 +32,7 @@ function mensagem(erro) {
   if (/invalid login credentials/i.test(texto)) return "Email ou palavra-passe errados.";
   if (/failed to fetch|network/i.test(texto)) return "Sem ligação ao servidor. Verifique a internet e tente outra vez.";
   if (/painel_custos/i.test(texto) && /schema cache|does not exist/i.test(texto)) return SEM_CUSTOS;
+  if (/painel-imagens|'imagens' column|column [^ ]*imagens/i.test(texto)) return SEM_IMAGENS;
   if (/painel_(modelos|emails|remetente)/i.test(texto) && /schema cache|does not exist/i.test(texto)) return SEM_EMAILS;
   if (/fatura_|bucket not found|painel-faturas/i.test(texto)) return "As faturas ainda não estão ativas na base de dados (correr sql/faturas.sql).";
   if (/exceeded the maximum allowed size|payload too large/i.test(texto)) return "A fatura passa dos 10 MB.";
@@ -117,6 +132,35 @@ function storeSupabase({ url, chave }) {
     previsualizarEmail: (pedido) => chamarEmail({ acao: "pre-visualizar", ...pedido }),
     enviarTeste: (pedido) => chamarEmail({ acao: "teste", ...pedido }),
     enviarEmail: (pedido) => chamarEmail({ acao: "enviar", ...pedido }),
+
+    /** Envia para o depósito as imagens novas (as que ainda não têm caminho). Devolve a lista para guardar no modelo. */
+    async guardarImagens(imagens) {
+      const guardadas = [];
+      const novas = []; // se uma falhar, as que já subiram nesta chamada apagam-se
+      for (const i of imagens) {
+        if (i.caminho) { guardadas.push(semDados(i)); continue; }
+        const caminho = `modelos/${crypto.randomUUID()}/${nomeSeguro(i.nome)}`;
+        const envio = await sb.storage.from(DEPOSITO_IMAGENS).upload(caminho, paraBlob(i.base64, tipoImagem(i.nome)), { contentType: tipoImagem(i.nome) });
+        if (envio.error) {
+          await this.removerImagens(novas);
+          throw new Error(/bucket not found/i.test(envio.error.message) ? SEM_IMAGENS : mensagem(envio.error));
+        }
+        novas.push(caminho);
+        guardadas.push(semDados({ ...i, caminho }));
+      }
+      return guardadas;
+    },
+    /** Traz do depósito o conteúdo das imagens de um modelo. */
+    async lerImagens(imagens) {
+      return Promise.all((imagens || []).map(async (i) => {
+        const { data, error } = await sb.storage.from(DEPOSITO_IMAGENS).download(i.caminho);
+        if (error) throw new Error(/bucket not found/i.test(error.message) ? SEM_IMAGENS : `A imagem "${i.nome}" do modelo não se conseguiu abrir.`);
+        return { ...semDados(i), base64: await paraBase64(data) };
+      }));
+    },
+    async removerImagens(caminhos) {
+      if (caminhos.length) await sb.storage.from(DEPOSITO_IMAGENS).remove(caminhos);
+    },
 
     /** Envia o ficheiro e só depois o liga ao pagamento; a fatura anterior, se houver, apaga-se no fim. */
     async anexarFatura(tabela, item, ficheiro) {
@@ -226,6 +270,7 @@ const PDF_DEMO = "%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<
 function storeMemoria() {
   const dados = dadosDemo();
   const ficheiros = new Map();
+  const imagensDemo = new Map();
   const comFatura = dados.pagamentos.find((p) => p.recebido_em);
   for (const p of dados.pagamentos) Object.assign(p, { fatura_ficheiro: null, fatura_nome: null });
   if (comFatura) {
@@ -240,13 +285,16 @@ function storeMemoria() {
     const L = await import("../supabase/functions/enviar-email/logo.js");
     const conteudo = R.validarConteudo(pedido, { permitirCampos: soPrevia });
     const anexos = R.validarAnexos(pedido.anexos);
+    const imagens = R.validarImagens(pedido.imagens, { semDados: soPrevia });
+    R.confirmarTamanhoTotal(anexos, imagens);
+    conteudo.imagens = imagens.map((i, n) => ({ src: `cid:imagem${n + 1}`, largura: i.largura, nome: i.nome }));
     const contacto = dados.contactos.find((k) => k.id === pedido.contacto_id);
     if (!contacto) throw new Error("O contacto não existe.");
     if (!contacto.email) throw new Error("Este contacto não tem email.");
     if (contacto.nao_contactar) throw new Error('Este contacto está marcado como "não contactar".');
     if (!soPrevia) R.validarRemetente(dados.remetente);
     const logo = { ...L.MARCAS[conteudo.marca], src: `data:image/png;base64,${L.MARCAS[conteudo.marca].base64}` };
-    return { contacto, conteudo, anexos, previa: { html: R.montarHtml(conteudo, dados.remetente, logo), de: "geral@insightorylab.com" } };
+    return { contacto, conteudo, anexos, imagens, previa: { html: R.montarHtml(conteudo, dados.remetente, logo), de: "geral@insightorylab.com" } };
   };
   const inserir = async (nome, linha) => {
     const nova = { id: `${nome}-${(contador += 1)}`, ...linha };
@@ -301,6 +349,16 @@ function storeMemoria() {
     removerFicheiros: async (caminhos) => caminhos.forEach((c) => ficheiros.delete(c)),
     urlFatura: async (caminho) => URL.createObjectURL(ficheiros.get(caminho)),
     guardarRemetente: async (valores) => { Object.assign(dados.remetente, valores); },
+    // as imagens dos modelos ficam em memória, em base64, como se o depósito fosse um Map
+    async guardarImagens(imagens) {
+      return imagens.map((i) => {
+        const caminho = i.caminho || `demo/modelos/${(contador += 1)}/${nomeSeguro(i.nome)}`;
+        if (!i.caminho) imagensDemo.set(caminho, i.base64);
+        return semDados({ ...i, caminho });
+      });
+    },
+    lerImagens: async (imagens) => (imagens || []).map((i) => ({ ...semDados(i), base64: imagensDemo.get(i.caminho) || "" })),
+    removerImagens: async (caminhos) => caminhos.forEach((c) => imagensDemo.delete(c)),
     // na demonstração não há servidor: usa-se o mesmo gerador de HTML da função, carregado só aqui
     previsualizarEmail: async (pedido) => (await emailDemo(pedido, true)).previa,
     enviarTeste: async (pedido) => {
@@ -308,12 +366,13 @@ function storeMemoria() {
       return { estado: "enviado", para: "demonstracao@localhost" };
     },
     async enviarEmail(pedido) {
-      const { contacto, conteudo, anexos } = await emailDemo(pedido, false);
+      const { contacto, conteudo, anexos, imagens } = await emailDemo(pedido, false);
+      const registo = [...anexos.map(({ nome, tamanho }) => ({ nome, tamanho })), ...imagens.map(({ nome, tamanho }) => ({ nome, tamanho, imagem: true }))];
       dados.emails.push({
         id: `m${dados.emails.length + 1}`, chave: pedido.chave, cliente_id: contacto.cliente_id, contacto_id: contacto.id, proposta_id: pedido.proposta_id || null,
         para: contacto.email, para_nome: contacto.nome, assunto: conteudo.assunto, corpo: conteudo.corpo,
         botao_texto: conteudo.botao?.texto ?? null, botao_url: conteudo.botao?.url ?? null,
-        anexos: anexos.length ? anexos.map(({ nome, tamanho }) => ({ nome, tamanho })) : null,
+        anexos: registo.length ? registo : null,
         estado: "enviado", erro: null, criado_em: new Date().toISOString(), enviado_em: new Date().toISOString(),
       });
       return { estado: "enviado" };

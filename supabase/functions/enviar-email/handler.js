@@ -1,6 +1,6 @@
 // O fluxo de cada pedido. Não sabe de Deno nem do Supabase: tudo o que é externo entra por `deps`
 // (a base de dados, a Microsoft, o relógio), para se poder testar em Node.
-import { ErroPedido, validarConteudo, validarAnexos, validarRemetente, montarHtml } from "./render.js";
+import { ErroPedido, validarConteudo, validarAnexos, validarImagens, confirmarTamanhoTotal, validarRemetente, montarHtml } from "./render.js";
 import { ErroGraph } from "./graph.js";
 
 export const LIMITE_HORA = 10;
@@ -43,6 +43,10 @@ export async function tratar({ metodo, origem, jwt, corpo }, deps) {
 
     const conteudo = validarConteudo(corpo, { permitirCampos: acao === "pre-visualizar" });
     const anexos = validarAnexos(corpo.anexos);
+    // na pré-visualização as imagens vêm sem os ficheiros: o painel troca cid:imagemN pelas suas cópias
+    const imagens = validarImagens(corpo.imagens, { semDados: acao === "pre-visualizar" });
+    confirmarTamanhoTotal(anexos, imagens);
+    conteudo.imagens = imagens.map((i, n) => ({ src: `cid:imagem${n + 1}`, largura: i.largura, nome: i.nome }));
 
     const contacto = await bd.contacto(corpo.contacto_id);
     if (!contacto) return erro(404, "O contacto não existe.");
@@ -71,7 +75,7 @@ export async function tratar({ metodo, origem, jwt, corpo }, deps) {
 
     if (acao === "teste") {
       if (!utilizador.email) return erro(422, "A tua conta não tem email.");
-      await deps.graph.enviar({ para: utilizador.email, assunto: `[TESTE] ${conteudo.assunto}`, html, logoBase64: logo.base64, anexos });
+      await deps.graph.enviar({ para: utilizador.email, assunto: `[TESTE] ${conteudo.assunto}`, html, logoBase64: logo.base64, anexos, imagens });
       return { estado: 200, json: { estado: "enviado", para: utilizador.email } };
     }
 
@@ -91,13 +95,16 @@ export async function tratar({ metodo, origem, jwt, corpo }, deps) {
       chave: corpo.chave, cliente_id: contacto.cliente_id, contacto_id: contacto.id, proposta_id: proposta?.id ?? null,
       para: contacto.email, para_nome: contacto.nome, assunto: conteudo.assunto, corpo: conteudo.corpo,
       botao_texto: conteudo.botao?.texto ?? null, botao_url: conteudo.botao?.url ?? null, enviado_por: utilizador.id,
-      // só o nome e o tamanho; o conteúdo dos ficheiros não se guarda. Sem anexos não se escreve a coluna.
-      ...(anexos.length ? { anexos: anexos.map(({ nome, tamanho }) => ({ nome, tamanho })) } : {}),
+      // só o nome e o tamanho; o conteúdo dos ficheiros não se guarda. Sem anexos nem imagens não se escreve a coluna.
+      ...(anexos.length || imagens.length ? { anexos: [
+        ...anexos.map(({ nome, tamanho }) => ({ nome, tamanho })),
+        ...imagens.map(({ nome, tamanho }) => ({ nome, tamanho, imagem: true })),
+      ] } : {}),
     });
     if (repetida) return { estado: 200, json: { estado: linha.estado, repetido: true, erro: linha.erro || null } };
 
     try {
-      await deps.graph.enviar({ para: contacto.email, paraNome: contacto.nome, assunto: conteudo.assunto, html, logoBase64: logo.base64, anexos });
+      await deps.graph.enviar({ para: contacto.email, paraNome: contacto.nome, assunto: conteudo.assunto, html, logoBase64: logo.base64, anexos, imagens });
     } catch (falha) {
       const doGraph = falha instanceof ErroGraph;
       const mensagem = doGraph ? falha.message : "Erro inesperado ao enviar. Tenta outra vez.";

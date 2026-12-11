@@ -114,6 +114,10 @@ const acoes = {
       dados = await store.carregar().catch(() => dados);
     }
   },
+  // imagens dos modelos de email: o ecrã do modelo envia-as antes de guardar e apaga as que saíram depois
+  lerImagens: (imagens) => store.lerImagens(imagens),
+  guardarImagens: (imagens) => store.guardarImagens(imagens),
+  removerImagens: (caminhos) => store.removerImagens(caminhos).catch((erro) => console.warn("Imagens por apagar no depósito:", erro)),
   guardar: (tabela, valores, id) => alterar(() => (id ? store.atualizar(tabela, id, valores) : store.inserir(tabela, valores))),
   async novoCliente(valores, contacto) {
     let novo;

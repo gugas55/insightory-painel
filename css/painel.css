@@ -287,6 +287,9 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .anexos small { color: var(--suave); white-space: nowrap; }
 .anexos__remover { margin-left: auto; background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--suave); text-decoration: underline; cursor: pointer; }
 .anexos__remover:hover { color: var(--tinta); }
+.anexos__remover + .anexos__remover { margin-left: 0; }
+/* a marca que se escreve no texto para pôr a imagem noutro sítio */
+.anexos__marca { flex: none; font: 500 12px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--suave); }
 /* editor do email: formatação por cima, campos por baixo */
 .editor textarea { display: block; width: 100%; }
 .ferramentas, .campos-inserir { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1); }

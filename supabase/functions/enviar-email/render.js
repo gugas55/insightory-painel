@@ -92,6 +92,42 @@ export function validarAnexos(lista) {
   return anexos;
 }
 
+/* Imagens no corpo do email (uma campanha, um cartaz). Vão como anexos em linha (cid:imagem1, cid:imagem2…)
+ * e contam para o mesmo limite de tamanho dos anexos. Ficam no fim do texto, ou onde estiver a marca [imagem N]
+ * sozinha num parágrafo. */
+export const LIMITES_IMAGENS = { quantas: 5 };
+export const TIPOS_IMAGEM = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif" };
+/** A largura útil do email: 600 px menos 32 px de cada lado. */
+export const LARGURA_IMAGEM = 536;
+export const MARCA_IMAGEM = /^\[imagem (\d+)\]$/;
+
+/** Confirma as imagens. `semDados`: na pré-visualização só vêm o nome e a largura (o painel já tem os ficheiros).
+ *  Devolve [{nome, tipo, base64, tamanho, largura}]. */
+export function validarImagens(lista, { semDados = false } = {}) {
+  if (lista === undefined || lista === null) return [];
+  if (!Array.isArray(lista)) throw new ErroPedido("As imagens não são válidas.");
+  if (lista.length > LIMITES_IMAGENS.quantas) throw new ErroPedido(`No máximo ${LIMITES_IMAGENS.quantas} imagens por email.`);
+  return lista.map((i) => {
+    const nome = limpo(i?.nome).replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "_");
+    const extensao = nome.includes(".") ? nome.split(".").pop().toLowerCase() : "";
+    if (!nome || nome.length > LIMITES_ANEXOS.nome) throw new ErroPedido(`O nome da imagem tem de ter entre 1 e ${LIMITES_ANEXOS.nome} caracteres.`);
+    if (!Object.hasOwn(TIPOS_IMAGEM, extensao)) throw new ErroPedido(`"${nome}": as imagens do email têm de ser PNG, JPG ou GIF.`);
+    const largura = Number.isInteger(i?.largura) && i.largura > 0 ? Math.min(i.largura, LARGURA_IMAGEM) : LARGURA_IMAGEM;
+    if (semDados) return { nome, tipo: TIPOS_IMAGEM[extensao], base64: "", tamanho: 0, largura };
+    const base64 = typeof i?.base64 === "string" ? i.base64 : "";
+    if (!base64 || base64.length % 4 || !BASE64.test(base64)) throw new ErroPedido(`"${nome}" não se conseguiu ler.`);
+    return { nome, tipo: TIPOS_IMAGEM[extensao], base64, tamanho: tamanhoBase64(base64), largura };
+  });
+}
+
+/** Anexos e imagens seguem no mesmo pedido à Microsoft: o limite de tamanho é para os dois juntos. */
+export function confirmarTamanhoTotal(anexos, imagens) {
+  const total = [...anexos, ...imagens].reduce((soma, f) => soma + f.tamanho, 0);
+  if (total > LIMITES_ANEXOS.total) {
+    throw new ErroPedido(`Anexos e imagens passam de ${formatarTamanho(LIMITES_ANEXOS.total)} no total (têm ${formatarTamanho(total)}).`);
+  }
+}
+
 /** A designação e o NIF vão no rodapé de todos os emails: sem eles não se envia. */
 export function validarRemetente(remetente) {
   if (!limpo(remetente?.designacao) || !limpo(remetente?.nif)) {
@@ -116,11 +152,26 @@ const enfase = (texto) => escapar(texto)
   // itálico só entre palavras: "2*3*4" fica como está
   .replace(/(^|[^\p{L}\p{N}*])\*(?=[^\s*])([^*]*?[^\s*])\*(?![\p{L}\p{N}*])/gu, "$1<em>$2</em>");
 
-function paragrafo(bloco) {
+/** `imagem`: {src, largura, nome}. Uma tabela de largura total, para o alinhamento funcionar também no Outlook. */
+function blocoImagem(imagem, alinhamento = "left") {
+  const alt = escapar(imagem.nome.replace(/\.[^.]+$/, ""));
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px 0;"><tr><td align="${alinhamento}">`
+    + `<img src="${escapar(imagem.src)}" width="${imagem.largura}" alt="${alt}" style="display:block;border:0;width:${imagem.largura}px;max-width:100%;height:auto;">`
+    + "</td></tr></table>";
+}
+
+function paragrafo(bloco, imagens, usadas) {
   const marca = bloco.match(MARCA_ALINHAMENTO);
   const alinhar = marca ? `text-align:${ALINHAMENTOS[marca[1]]};` : "";
   const texto = marca ? bloco.slice(marca[0].length).trim() : bloco;
   if (!texto) return "";
+  const marcaImagem = texto.match(MARCA_IMAGEM);
+  if (marcaImagem) {
+    const n = Number(marcaImagem[1]);
+    if (!imagens[n - 1]) throw new ErroPedido(`O texto tem [imagem ${n}], mas o email ${imagens.length ? `só tem ${imagens.length} ${imagens.length === 1 ? "imagem" : "imagens"}` : "não tem imagens"}.`);
+    usadas.add(n - 1);
+    return blocoImagem(imagens[n - 1], marca ? ALINHAMENTOS[marca[1]].replace("justify", "left") : "left");
+  }
   const linhas = texto.split("\n");
   if (linhas.every((l) => /^- \S/.test(l))) {
     return `<ul style="margin:0 0 16px 0;padding-left:24px;${alinhar}">${linhas.map((l) => `<li style="margin:0 0 4px 0;">${enfase(l.slice(2))}</li>`).join("")}</ul>`;
@@ -128,7 +179,12 @@ function paragrafo(bloco) {
   return `<p style="margin:0 0 16px 0;${alinhar}">${linhas.map(enfase).join("<br>")}</p>`;
 }
 
-const paragrafos = (corpo) => corpo.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).map(paragrafo).join("");
+/** As imagens sem marca no texto ficam no fim, pela ordem em que foram juntas. */
+function paragrafos(corpo, imagens) {
+  const usadas = new Set();
+  const html = corpo.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).map((p) => paragrafo(p, imagens, usadas)).join("");
+  return html + imagens.filter((_, i) => !usadas.has(i)).map((imagem) => blocoImagem(imagem)).join("");
+}
 
 function assinatura(r) {
   const linhas = [
@@ -147,8 +203,9 @@ function rodape(r) {
 }
 
 /** Uma coluna de 600 px, tabelas e estilos em linha. `logo`: {src, largura, altura, nome, cor}; `cid:logo` no envio,
- *  `data:` na pré-visualização. `cor` pinta o cabeçalho e o botão (cada marca tem a sua). */
-export function montarHtml({ assunto, corpo, botao }, remetente, logo) {
+ *  `data:` na pré-visualização. `cor` pinta o cabeçalho e o botão (cada marca tem a sua).
+ *  `imagens`: [{src, largura, nome}], com `cid:imagemN` no envio. */
+export function montarHtml({ assunto, corpo, botao, imagens = [] }, remetente, logo) {
   const r = remetente || {};
   const cor = /^#[0-9a-f]{6}$/i.test(logo.cor || "") ? logo.cor : "#0b0c0f";
   const botaoHtml = botao
@@ -160,7 +217,7 @@ export function montarHtml({ assunto, corpo, botao }, remetente, logo) {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f3f5;"><tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;border-collapse:separate;">
 <tr><td bgcolor="${cor}" style="background:${cor};padding:20px 32px;border-radius:12px 12px 0 0;"><img src="${escapar(logo.src)}" width="${logo.largura}" height="${logo.altura}" alt="${escapar(logo.nome || "Insightory.Lab")}" style="display:block;border:0;width:${logo.largura}px;max-width:100%;height:auto;"></td></tr>
-<tr><td style="padding:32px 32px 16px 32px;font-family:${FONTE};font-size:16px;line-height:1.6;color:#0b0c0f;">${paragrafos(corpo)}</td></tr>
+<tr><td style="padding:32px 32px 16px 32px;font-family:${FONTE};font-size:16px;line-height:1.6;color:#0b0c0f;">${paragrafos(corpo, imagens)}</td></tr>
 ${botaoHtml}${assinatura(r)}${rodape(r)}
 </table></td></tr></table></body></html>`;
 }
