@@ -2,7 +2,10 @@
 import * as L from "./logic.js";
 import { h, euros, eurosCurto, dataPT, MESES, botao, tabela, barra, formulario } from "./ui.js";
 
-export const CLIENTE = { potencial: "Potencial", ativo: "Ativo", antigo: "Antigo" };
+/** "potencial" é uma lead (página Leads); ativos e inativos são os clientes. Os valores na base de dados ficam os mesmos. */
+export const CLIENTE = { potencial: "Lead", ativo: "Ativo", antigo: "Inativo" };
+const ehLead = (cliente) => cliente?.estado === "potencial";
+const listaDe = (cliente) => (ehLead(cliente) ? "/leads" : "/clientes");
 export const PROJETO = { por_iniciar: "Por iniciar", em_curso: "Em curso", em_pausa: "Em pausa", concluido: "Concluído", cancelado: "Cancelado" };
 export const PROPOSTA = { negociacao: "Em negociação", enviada: "Enviada", rascunho: "Rascunho", aceite: "Aceite", recusada: "Recusada" };
 
@@ -10,7 +13,7 @@ const porNome = (a, b) => a.nome.localeCompare(b.nome, "pt");
 const porVencimento = (a, b) => a.vence_em.localeCompare(b.vence_em);
 const achar = (lista, id) => lista.find((x) => x.id === id);
 const estadoTag = (chave, texto) => h("span", { class: `estado estado--${chave}` }, texto);
-const ligacaoCliente = (cliente) => (cliente ? h("a", { href: `/clientes/${cliente.id}` }, cliente.nome) : "");
+const ligacaoCliente = (cliente) => (cliente ? h("a", { href: `${listaDe(cliente)}/${cliente.id}` }, cliente.nome) : "");
 
 function de(d, projetoId) {
   const projeto = achar(d.projetos, projetoId);
@@ -24,10 +27,12 @@ const valorTexto = (p) => [
 
 /* ---------- formulários ---------- */
 
-export function formCliente(c, cliente) {
+/** `padrao`: o estado de um novo ("potencial" quando se cria a partir de Leads). */
+export function formCliente(c, cliente, padrao = "ativo") {
+  const lead = cliente ? ehLead(cliente) : padrao === "potencial";
   formulario({
-    titulo: cliente ? "Editar cliente" : "Novo cliente",
-    valores: cliente,
+    titulo: cliente ? (lead ? "Editar lead" : "Editar cliente") : (lead ? "Nova lead" : "Novo cliente"),
+    valores: cliente || { estado: padrao },
     campos: [
       { nome: "nome", rotulo: "Empresa ou nome", obrigatorio: true, largo: true },
       { nome: "estado", rotulo: "Estado", tipo: "select", opcoes: Object.entries(CLIENTE) },
@@ -49,7 +54,7 @@ export function formCliente(c, cliente) {
         ? c.acoes.guardar("clientes", dados, cliente.id)
         : c.acoes.novoCliente(dados, contacto_nome && { nome: contacto_nome, email: contacto_email, telefone: contacto_telefone, principal: true }),
     apagar: cliente && (() => c.acoes.apagar("clientes", cliente.id,
-      `Apagar ${cliente.nome}? Apaga também os contactos, projetos, propostas, pagamentos e faturas, incluindo os já recebidos. Não há como recuperar.`, "/clientes")),
+      `Apagar ${cliente.nome}? Apaga também os contactos, projetos, propostas, pagamentos e faturas, incluindo os já recebidos. Não há como recuperar.`, listaDe(cliente))),
   });
 }
 
@@ -271,6 +276,7 @@ export function clientes(c) {
   const desenhar = () => {
     const procura = (c.estado.procura || "").toLowerCase();
     const lista = [...c.d.clientes].sort(porNome).filter((cl) => {
+      if (ehLead(cl)) return false; // as leads têm a sua página
       if (c.estado.filtroCliente && cl.estado !== c.estado.filtroCliente) return false;
       const contactos = c.d.contactos.filter((k) => k.cliente_id === cl.id).map((k) => `${k.nome} ${k.email} ${k.telefone}`);
       return !procura || [cl.nome, cl.nif, ...contactos].join(" ").toLowerCase().includes(procura);
@@ -294,7 +300,7 @@ export function clientes(c) {
           h("span", { class: atraso ? "atraso" : "" }, euros(atraso)),
         ] };
       }),
-      c.d.clientes.length ? "Nenhum cliente corresponde à procura." : "Ainda não há clientes. Comece por criar o primeiro."));
+      c.d.clientes.some((cl) => !ehLead(cl)) ? "Nenhum cliente corresponde à procura." : "Ainda não há clientes. Uma lead passa a cliente quando a convertes ou quando uma proposta é aceite."));
   };
   desenhar();
   return [
@@ -304,23 +310,150 @@ export function clientes(c) {
         h("input", { type: "search", placeholder: "Procurar por nome, NIF, email ou telefone", "aria-label": "Procurar clientes", value: c.estado.procura || "",
           oninput: (e) => { c.estado.procura = e.target.value; desenhar(); } }),
         h("select", { "aria-label": "Filtrar por estado", onchange: (e) => { c.estado.filtroCliente = e.target.value; desenhar(); } },
-          [["", "Todos os estados"], ...Object.entries(CLIENTE)].map(([v, t]) => h("option", { value: v, selected: v === (c.estado.filtroCliente || "") }, t))),
+          [["", "Ativos e inativos"], ["ativo", CLIENTE.ativo], ["antigo", CLIENTE.antigo]].map(([v, t]) => h("option", { value: v, selected: v === (c.estado.filtroCliente || "") }, t))),
         contagem),
       corpo),
   ];
 }
 
+/* ---------- Leads ---------- */
+
+export function leads(c) {
+  const corpo = h("div", null);
+  const contagem = h("span", { class: "total" });
+  const desenhar = () => {
+    const procura = (c.estado.procuraLead || "").toLowerCase();
+    const lista = c.d.clientes.filter(ehLead)
+      .sort((a, b) => (b.criado_em || "").localeCompare(a.criado_em || "") || porNome(a, b)) // as mais recentes primeiro
+      .filter((cl) => {
+        const contactos = c.d.contactos.filter((k) => k.cliente_id === cl.id).map((k) => `${k.nome} ${k.email} ${k.telefone}`);
+        return !procura || [cl.nome, cl.nif, cl.origem, ...contactos].join(" ").toLowerCase().includes(procura);
+      });
+    contagem.textContent = lista.length === 1 ? "1 lead" : `${lista.length} leads`;
+    corpo.replaceChildren(tabela(
+      [{ titulo: "Lead" }, { titulo: "Contacto" }, { titulo: "Email" }, { titulo: "Origem" }, { titulo: "Propostas", num: true }, { titulo: "" }],
+      lista.map((cl) => {
+        const contactos = c.d.contactos.filter((k) => k.cliente_id === cl.id);
+        const principal = contactos.find((k) => k.principal) || contactos[0];
+        const projetos = new Set(c.d.projetos.filter((p) => p.cliente_id === cl.id).map((p) => p.id));
+        return { celulas: [
+          h("a", { href: `/leads/${cl.id}`, class: "forte" }, cl.nome),
+          principal ? [principal.nome, principal.telefone && ` · ${principal.telefone}`] : "",
+          principal?.email ? h("a", { href: `mailto:${principal.email}` }, principal.email) : "",
+          cl.origem || "",
+          c.d.propostas.filter((p) => projetos.has(p.projeto_id)).length,
+          botao("Converter em cliente", () => c.acoes.converterEmCliente(cl), "btn--linha"),
+        ] };
+      }),
+      c.d.clientes.some(ehLead) ? "Nenhuma lead corresponde à procura." : "Ainda não há leads. Importa uma lista de emails ou cria a primeira."));
+  };
+  desenhar();
+  return [
+    cabecalho("Leads", [
+      botao("Importar emails", () => c.acoes.ir("/leads/importar"), "btn--linha"),
+      botao("Nova lead", () => formCliente(c, undefined, "potencial"), "btn--cheio"),
+    ]),
+    h("section", { class: "painel" },
+      h("div", { class: "painel__barra" },
+        h("input", { type: "search", placeholder: "Procurar por nome, email, telefone ou origem", "aria-label": "Procurar leads", value: c.estado.procuraLead || "",
+          oninput: (e) => { c.estado.procuraLead = e.target.value; desenhar(); } }),
+        contagem),
+      corpo),
+  ];
+}
+
+/** Colar emails (ou escolher um CSV), ver o que entra e importar como leads, cada uma com o seu contacto. */
+export function importarLeads(c) {
+  const existentes = c.d.contactos.map((k) => k.email);
+  const texto = h("textarea", { id: "importar-texto", rows: 10, value: c.estado.importarTexto || "",
+    placeholder: "rita@hotelmar.pt\nPaulo Silva <paulo@quinta.pt>\n\nou uma tabela com cabeçalho:\nnome;email;empresa;telefone" });
+  const origem = h("input", { id: "importar-origem", value: c.estado.importarOrigem ?? "Importação", maxLength: 80, autocomplete: "off" });
+  const entidade = h("select", { id: "importar-entidade" },
+    [["", "Por definir"], ["empresa", "Empresa"], ["individual", "Pessoa singular"]].map(([v, t]) => h("option", { value: v }, t)));
+  const ficheiro = h("input", { id: "importar-ficheiro", type: "file", accept: ".csv,.txt,text/csv,text/plain",
+    onchange: async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      texto.value = await f.text();
+      e.target.value = "";
+      ver();
+    } });
+  const resumo = h("p", { class: "nota" });
+  const lista = h("div", null);
+  const erro = h("p", { class: "erro", role: "alert" });
+  const importar = botao("Importar", () => fazer(), "btn--cheio");
+  let lidas = [];
+  const SITUACAO = { nova: "Nova", repetida: "Já existe", invalida: "Email inválido" };
+
+  const ver = () => {
+    c.estado.importarTexto = texto.value;
+    lidas = L.lerLeads(texto.value, existentes);
+    const novas = lidas.filter((l) => l.situacao === "nova");
+    const outras = lidas.length - novas.length;
+    importar.disabled = !novas.length;
+    importar.textContent = novas.length === 1 ? "Importar 1 lead" : `Importar ${novas.length} leads`;
+    resumo.textContent = !lidas.length ? "" : `${novas.length} ${novas.length === 1 ? "nova" : "novas"}${outras ? `; ${outras} ficam de fora (repetidas ou inválidas)` : ""}.`;
+    lista.replaceChildren(lidas.length ? tabela([{ titulo: "Linha", num: true }, { titulo: "Email" }, { titulo: "Nome" }, { titulo: "Empresa" }, { titulo: "" }],
+      lidas.map((l) => ({ celulas: [l.linha, l.email, l.nome || "", l.empresa || "",
+        h("span", { class: `estado estado--${l.situacao === "nova" ? "ativo" : "cancelado"}` }, SITUACAO[l.situacao])] })), "") : "");
+  };
+
+  async function fazer() {
+    erro.textContent = "";
+    c.estado.importarOrigem = origem.value;
+    const novas = lidas.filter((l) => l.situacao === "nova");
+    // a lead fica com o nome da empresa (ou da pessoa, ou o email); o contacto com o nome da pessoa (ou o início do email)
+    const linhas = novas.map((l) => {
+      const id = crypto.randomUUID();
+      return {
+        cliente: { id, nome: l.empresa || l.nome || l.email, estado: "potencial", origem: origem.value.trim() || null, ...(c.d.emailsAtivos ? { entidade: entidade.value || null } : {}) },
+        contacto: { id: crypto.randomUUID(), cliente_id: id, nome: l.nome || l.email.split("@")[0], email: l.email, telefone: l.telefone || null, principal: true },
+      };
+    });
+    importar.disabled = true;
+    try {
+      await c.acoes.importarLeads(linhas);
+      c.estado.importarTexto = "";
+    } catch (falha) {
+      erro.textContent = falha.message;
+      importar.disabled = false;
+    }
+  }
+
+  texto.addEventListener("input", ver);
+  ver();
+  const campo = (rotulo, id, controlo, ajuda, largo = true) =>
+    h("div", { class: `campo${largo ? " campo--largo" : ""}` }, h("label", { for: id }, rotulo), controlo, ajuda && h("small", null, ajuda));
+  return [
+    h("p", { class: "voltar" }, h("a", { href: "/leads" }, "← Leads")),
+    cabecalho("Importar emails"),
+    h("section", { class: "painel" },
+      h("div", { class: "painel__corpo campos" },
+        campo("Emails", "importar-texto", texto,
+          "Um por linha, \"Nome <email>\", vários separados por vírgulas, ou uma tabela copiada do Excel com cabeçalho (nome, email, empresa, telefone). Os emails que já existem num contacto ficam de fora."),
+        campo("Ou um ficheiro CSV", "importar-ficheiro", ficheiro, null, false),
+        campo("Origem", "importar-origem", origem, "Fica em todas as leads desta importação (por exemplo, o evento ou a lista de onde vieram).", false),
+        ...(c.d.emailsAtivos ? [campo("Tipo", "importar-entidade", entidade, "Para o aviso antes de enviar emails a pessoas singulares.", false)] : []),
+        h("div", { class: "campo campo--largo" }, resumo, erro)),
+      lista,
+      h("footer", { class: "painel__rodape" }, importar, botao("Cancelar", () => c.acoes.ir("/leads"), "btn--linha"))),
+  ];
+}
+
 export function cliente(c, id) {
   const cl = achar(c.d.clientes, id);
-  if (!cl) return [cabecalho("Cliente não encontrado"), h("p", null, h("a", { href: "/clientes" }, "Voltar aos clientes"))];
+  if (!cl) return [cabecalho("Não encontrado"), h("p", null, h("a", { href: "/clientes" }, "Voltar aos clientes"))];
+  const lead = ehLead(cl);
   const contactos = c.d.contactos.filter((k) => k.cliente_id === id).sort((a, b) => b.principal - a.principal);
   const projetos = c.d.projetos.filter((p) => p.cliente_id === id);
   const ficha = [["NIF", cl.nif], ["Origem", cl.origem], ["Website", /^https?:\/\//i.test(cl.website || "") ? h("a", { href: cl.website, target: "_blank", rel: "noopener noreferrer" }, cl.website) : cl.website],
     ["Objetivo", cl.objetivo], ["Notas", cl.notas]].filter(([, v]) => v);
 
   return [
-    h("p", { class: "voltar" }, h("a", { href: "/clientes" }, "← Clientes")),
-    cabecalho([cl.nome, " ", estadoTag(cl.estado, CLIENTE[cl.estado])], botao("Editar cliente", () => formCliente(c, cl))),
+    h("p", { class: "voltar" }, h("a", { href: listaDe(cl) }, lead ? "← Leads" : "← Clientes")),
+    cabecalho([cl.nome, " ", estadoTag(cl.estado, CLIENTE[cl.estado])],
+      lead ? botao("Converter em cliente", () => c.acoes.converterEmCliente(cl), "btn--cheio") : null,
+      botao(lead ? "Editar lead" : "Editar cliente", () => formCliente(c, cl))),
     ficha.length ? h("section", { class: "painel" }, h("dl", { class: "ficha painel__corpo" }, ficha.map(([t, v]) => h("div", null, h("dt", null, t), h("dd", null, v))))) : null,
     seccao("Contactos", botao("Adicionar contacto", () => formContacto(c, id), "btn--linha"),
       tabela([{ titulo: "Nome" }, { titulo: "Cargo" }, { titulo: "Email" }, { titulo: "Telefone" }],

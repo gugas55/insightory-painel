@@ -303,3 +303,53 @@ export function estadoEmail(email, agora = Date.now()) {
   if (email.estado !== "pendente") return email.estado;
   return agora - Date.parse(email.criado_em) > 2 * 60 * 1000 ? "por_confirmar" : "a_enviar";
 }
+
+/* ---------- importar leads ---------- */
+
+const EMAIL_SOLTO = /[^\s<>,;"'()]+@[^\s<>,;"'()]+\.[^\s<>,;"'()]+/g;
+const EMAIL_VALIDO = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]{2,}$/;
+const COLUNAS_LEAD = { email: /e-?mail/, nome: /^(nome|name|contacto|pessoa)/, empresa: /(empresa|company|hotel|organiza|cliente)/, telefone: /(telefone|telem|phone|tel)/ };
+const separadorDe = (linha) => ["\t", ";", ","].find((s) => linha.includes(s)) || ";";
+const celulas = (linha, sep) => linha.split(sep).map((c) => c.trim().replace(/^"(.*)"$/, "$1").trim());
+
+/** Lê o que se colou (ou um CSV) e devolve uma linha por email.
+ *  Aceita: um email por linha, "Nome <email>", vários emails numa linha, ou uma tabela com cabeçalho
+ *  (nome, email, empresa, telefone; separada por ponto e vírgula, vírgula ou tabulação).
+ *  `situacao`: "nova", "repetida" (já existe num contacto ou mais acima na lista) ou "invalida". */
+export function lerLeads(texto, emailsExistentes = []) {
+  const linhas = String(texto ?? "").replace(/^﻿/, "").split(/\r?\n/).filter((l) => l.trim());
+  const lidas = [];
+  const cabecalho = linhas[0] ? celulas(linhas[0].toLowerCase(), separadorDe(linhas[0])) : [];
+  const indice = Object.fromEntries(Object.entries(COLUNAS_LEAD).map(([campo, re]) => [campo, cabecalho.findIndex((c) => re.test(c))]));
+
+  if (indice.email >= 0 && !linhas[0].includes("@")) { // a primeira linha é um cabeçalho, não um contacto
+    const sep = separadorDe(linhas[0]);
+    linhas.slice(1).forEach((l, n) => {
+      const c = celulas(l, sep);
+      const valor = (campo) => (indice[campo] >= 0 ? c[indice[campo]] || "" : "");
+      lidas.push({ nome: valor("nome"), email: valor("email"), empresa: valor("empresa"), telefone: valor("telefone"), linha: n + 2 });
+    });
+  } else {
+    linhas.forEach((l, n) => {
+      const emails = l.match(EMAIL_SOLTO) || [];
+      if (emails.length !== 1) {
+        if (!emails.length) lidas.push({ nome: "", email: l.trim(), empresa: "", telefone: "", linha: n + 1 });
+        emails.forEach((email) => lidas.push({ nome: "", email, empresa: "", telefone: "", linha: n + 1 }));
+        return;
+      }
+      // "Nome <email>" ou "Nome; email; Empresa": o que não é o email é o nome e, a seguir, a empresa
+      const resto = l.replace(emails[0], " ").replace(/[<>"]/g, " ");
+      const [nome = "", empresa = ""] = resto.split(/[;,\t]/).map((t) => t.trim()).filter(Boolean);
+      lidas.push({ nome, email: emails[0], empresa, telefone: "", linha: n + 1 });
+    });
+  }
+
+  const vistos = new Set(emailsExistentes.filter(Boolean).map((e) => e.toLowerCase()));
+  return lidas.map((l) => {
+    const email = l.email.trim().replace(/^mailto:/i, "").toLowerCase();
+    if (!EMAIL_VALIDO.test(email)) return { ...l, email: l.email.trim(), situacao: "invalida" };
+    const situacao = vistos.has(email) ? "repetida" : "nova";
+    vistos.add(email);
+    return { ...l, email, situacao };
+  });
+}

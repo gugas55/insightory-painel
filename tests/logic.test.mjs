@@ -243,3 +243,26 @@ test("valoresEmail: dados do contacto, do cliente, da proposta e da data", () =>
   assert.deepEqual(L.VARIAVEIS_EMAIL, L.CAMPOS_EMAIL.map(([n]) => n));
   assert.equal(L.preencherVariaveis("Fatura de {{mes_anterior}} para {{cliente}}", v), "Fatura de dezembro para Hotel Mar");
 });
+
+test("lerLeads: um por linha, \"Nome <email>\", vários numa linha e tabela com cabeçalho", () => {
+  const soltos = L.lerLeads("rita@exemplo.pt\nPaulo Exemplo <Paulo@Exemplo.pt>\na@x.pt, b@x.pt\n\nisto não é email");
+  assert.deepEqual(soltos.map((l) => [l.nome, l.email, l.situacao]), [
+    ["", "rita@exemplo.pt", "nova"],
+    ["Paulo Exemplo", "paulo@exemplo.pt", "nova"],
+    ["", "a@x.pt", "nova"],
+    ["", "b@x.pt", "nova"],
+    ["", "isto não é email", "invalida"],
+  ]);
+  const tabela = L.lerLeads("Nome;Email;Empresa;Telefone\nRita;rita@hotel.pt;Hotel Mar;910000001\n\"Ana\";\"ana@quinta.pt\";Quinta;");
+  assert.deepEqual(tabela.map(({ nome, email, empresa, telefone, linha }) => ({ nome, email, empresa, telefone, linha })), [
+    { nome: "Rita", email: "rita@hotel.pt", empresa: "Hotel Mar", telefone: "910000001", linha: 2 },
+    { nome: "Ana", email: "ana@quinta.pt", empresa: "Quinta", telefone: "", linha: 3 },
+  ]);
+  const virgulas = L.lerLeads("email,nome\njoao@x.pt,João");
+  assert.equal(virgulas[0].nome, "João");
+});
+
+test("lerLeads: repetidos (já existentes ou mais acima) e emails mal escritos", () => {
+  const r = L.lerLeads("rita@exemplo.pt\nRITA@exemplo.pt\nnovo@exemplo.pt\nsem-arroba.pt\nx@y", ["Rita@Exemplo.pt"]);
+  assert.deepEqual(r.map((l) => l.situacao), ["repetida", "repetida", "nova", "invalida", "invalida"]);
+});

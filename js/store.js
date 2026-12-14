@@ -133,6 +133,21 @@ function storeSupabase({ url, chave }) {
     enviarTeste: (pedido) => chamarEmail({ acao: "teste", ...pedido }),
     enviarEmail: (pedido) => chamarEmail({ acao: "enviar", ...pedido }),
 
+    /** Cria de uma vez as leads importadas: [{cliente, contacto}]. Os ids vêm do painel, para ligar cada contacto ao seu cliente;
+     *  se os contactos falharem, os clientes criados nesta chamada apagam-se. */
+    async importarLeads(linhas) {
+      const LOTE = 500;
+      const clientes = linhas.map((l) => l.cliente);
+      const contactos = linhas.map((l) => l.contacto);
+      for (let i = 0; i < clientes.length; i += LOTE) ok(await t("clientes").insert(clientes.slice(i, i + LOTE)));
+      try {
+        for (let i = 0; i < contactos.length; i += LOTE) ok(await t("contactos").insert(contactos.slice(i, i + LOTE)));
+      } catch (erro) {
+        for (let i = 0; i < clientes.length; i += LOTE) await t("clientes").delete().in("id", clientes.slice(i, i + LOTE).map((c) => c.id));
+        throw erro;
+      }
+    },
+
     /** Envia para o depósito as imagens novas (as que ainda não têm caminho). Devolve a lista para guardar no modelo. */
     async guardarImagens(imagens) {
       const guardadas = [];
@@ -349,6 +364,12 @@ function storeMemoria() {
     removerFicheiros: async (caminhos) => caminhos.forEach((c) => ficheiros.delete(c)),
     urlFatura: async (caminho) => URL.createObjectURL(ficheiros.get(caminho)),
     guardarRemetente: async (valores) => { Object.assign(dados.remetente, valores); },
+    async importarLeads(linhas) {
+      for (const { cliente, contacto } of linhas) {
+        dados.clientes.push({ ...cliente });
+        dados.contactos.push({ ...contacto });
+      }
+    },
     // as imagens dos modelos ficam em memória, em base64, como se o depósito fosse um Map
     async guardarImagens(imagens) {
       return imagens.map((i) => {

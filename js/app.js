@@ -8,7 +8,7 @@ import { analise } from "./analise.js";
 import { emails, paginaEmail } from "./emails.js";
 import { esconderDica } from "./graficos.js";
 
-const ECRAS = { inicio: "Início", clientes: "Clientes", propostas: "Propostas", emails: "Emails", pagamentos: "Pagamentos", custos: "Custos", analise: "Análise", metas: "Metas", definicoes: "Definições" };
+const ECRAS = { inicio: "Início", leads: "Leads", clientes: "Clientes", propostas: "Propostas", emails: "Emails", pagamentos: "Pagamentos", custos: "Custos", analise: "Análise", metas: "Metas", definicoes: "Definições" };
 const VISTAS = { ...V, custos, analise, emails };
 const caminho = (ecra) => (ecra === "inicio" ? "/" : `/${ecra}`);
 
@@ -124,8 +124,20 @@ const acoes = {
     await alterar(async () => {
       novo = await store.inserir("clientes", valores);
       if (contacto) await store.inserir("contactos", { ...contacto, cliente_id: novo.id });
-    }, "Cliente criado");
-    ir(`/clientes/${novo.id}`);
+    }, valores.estado === "potencial" ? "Lead criada" : "Cliente criado");
+    ir(`/${novo.estado === "potencial" ? "leads" : "clientes"}/${novo.id}`);
+  },
+  /** linhas: [{cliente, contacto}] já com ids. */
+  async importarLeads(linhas) {
+    await alterar(() => store.importarLeads(linhas), linhas.length === 1 ? "1 lead importada" : `${linhas.length} leads importadas`);
+    ir("/leads");
+  },
+  async converterEmCliente(cliente) {
+    if (!(await confirmar(`Converter ${cliente.nome} em cliente? Passa para a lista de Clientes, como ativo.`, "Converter"))) return;
+    await comAviso((async () => {
+      await alterar(() => store.atualizar("clientes", cliente.id, { estado: "ativo" }), "Convertida em cliente");
+      ir(`/clientes/${cliente.id}`);
+    })());
   },
   async apagar(tabela, id, pergunta, depois) {
     if (!(await confirmar(pergunta))) return false;
@@ -182,7 +194,10 @@ function desenhar() {
   const nome = ECRAS[ecra] ? ecra : "inicio";
   const c = contexto();
   esconderDica();
-  const conteudo = nome === "clientes" && id ? V.cliente(c, id) : nome === "emails" && id ? paginaEmail(c, id, sub) : VISTAS[nome](c);
+  // uma lead abre na mesma ficha de um cliente; /leads/importar é o ecrã de importação
+  const conteudo = nome === "leads" && id === "importar" ? V.importarLeads(c)
+    : (nome === "clientes" || nome === "leads") && id ? V.cliente(c, id)
+      : nome === "emails" && id ? paginaEmail(c, id, sub) : VISTAS[nome](c);
   const principal = h("main", { class: "conteudo", id: "conteudo" }, conteudo);
   raiz.replaceChildren(
     h("header", { class: "barra-topo" },
