@@ -68,6 +68,9 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .conteudo { padding: var(--e6) clamp(16px, 4vw, 48px) 96px; }
 .conteudo > * + * { margin-top: var(--e5); }
 .topo { display: flex; align-items: center; justify-content: space-between; gap: var(--e4); flex-wrap: wrap; }
+.topo__acoes { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e3); }
+.topo__acoes .btn { min-height: 44px; padding-inline: var(--e4); }
+@media (max-width: 560px) { .topo__acoes { width: 100%; } .topo__acoes .btn { flex: 1 1 0; } }
 .voltar { color: var(--suave); }
 .voltar + .topo { margin-top: var(--e2); }
 .total, .nota, .vazio { color: var(--suave); }
