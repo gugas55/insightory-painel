@@ -40,6 +40,8 @@ run -f sql/custos.sql
 run -f sql/custos.sql # idem
 run -f sql/emails.sql
 run -f sql/emails.sql # idem
+run -f sql/unidades.sql
+run -f sql/unidades.sql # idem
 
 run <<'SQL'
 create function pg_temp.espera_erro(comando text, que text) returns void language plpgsql as $$
@@ -210,4 +212,44 @@ select pg_temp.confirma((select count(*) = 1 from painel_modelos), 'modelo intac
 delete from painel_clientes where id = '00000000-0000-0000-0000-0000000000c3';
 select pg_temp.confirma((select count(*) = 1 and count(cliente_id) = 0 and count(contacto_id) = 0 and min(para) = 'pessoa@exemplo.pt' from painel_emails), 'o registo sobrevive ao cliente e ao contacto');
 SQL
+# unidades: só admins; uma por cliente; vão-se com ele
+run <<'SQL'
+create function pg_temp.espera_erro(comando text, que text) returns void language plpgsql as $$
+begin
+  begin execute comando; exception when others then return; end;
+  raise exception 'FALHOU: % foi permitido', que;
+end $$;
+create function pg_temp.confirma(condicao boolean, que text) returns void language plpgsql as $$
+begin
+  if condicao is not true then raise exception 'FALHOU: %', que; end if;
+end $$;
+grant execute on function pg_temp.espera_erro(text, text), pg_temp.confirma(boolean, text) to anon, authenticated;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into painel_clientes (id, nome, tipologia) values ('00000000-0000-0000-0000-0000000000c4', 'Hotel de teste', 'Unidade Hoteleira');
+insert into painel_unidades (cliente_id, rnet, distrito, latitude, longitude) values ('00000000-0000-0000-0000-0000000000c4', 1, 'Faro', 37.1, -8.2);
+insert into painel_unidades (cliente_id, distrito) values ('00000000-0000-0000-0000-0000000000c4', 'Beja') on conflict (cliente_id) do update set distrito = excluded.distrito;
+select pg_temp.confirma((select count(*) = 1 and min(distrito) = 'Beja' and min(rnet) = 1 from painel_unidades), 'admin guarda e altera a unidade');
+select pg_temp.espera_erro($c$update painel_unidades set latitude = 371$c$, 'latitude impossível');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.confirma((select count(*) = 0 from painel_unidades), 'intruso não vê unidades');
+select pg_temp.espera_erro($c$insert into painel_unidades (cliente_id) values ('00000000-0000-0000-0000-0000000000c4')$c$, 'intruso inserir unidade');
+update painel_unidades set distrito = 'alterado';
+delete from painel_unidades;
+set role anon;
+set request.jwt.claim.sub = '';
+select pg_temp.espera_erro('select * from painel_unidades', 'anónimo ler unidades');
+reset role;
+select pg_temp.confirma((select distrito = 'Beja' from painel_unidades), 'unidade intacta');
+delete from painel_clientes where id = '00000000-0000-0000-0000-0000000000c4';
+select pg_temp.confirma((select count(*) = 0 from painel_unidades), 'a unidade vai com o cliente');
+SQL
+# carga dos registos (os ficheiros têm contactos e não estão no repositório): bash tests/rls.sh pasta/com/carregar-NN.sql
+if [ -n "${1:-}" ]; then
+  antes=$(run -At -c "select count(*) from painel_clientes")
+  for f in "$1"/carregar-*.sql; do run -f "$f"; done
+  for f in "$1"/carregar-*.sql; do run -f "$f"; done # repetir não duplica
+  run -At -F ' · ' -c "select 'carga', (select count(*) from painel_clientes) - $antes, (select count(*) from painel_contactos k join painel_unidades u using (cliente_id) where k.email like '%@%'), count(*), count(distinct rnet), sum(camas), count(latitude), count(*) filter (where localizacao_aproximada), pg_size_pretty(pg_total_relation_size('painel_unidades') + pg_total_relation_size('painel_contactos') + pg_total_relation_size('painel_clientes')) from painel_unidades"
+  run -At -F ' · ' -c "select tipologia, estado, count(*) from painel_clientes where tipologia is not null group by 1, 2"
+fi
 echo "RLS: todos os testes passaram"

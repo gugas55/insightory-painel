@@ -3,13 +3,14 @@ import * as L from "./logic.js";
 import { criarStore, DEMO } from "./store.js";
 import { h, aviso, confirmar, botao } from "./ui.js";
 import * as V from "./views.js";
+import * as carteira from "./carteira.js";
 import { custos } from "./custos.js";
 import { analise } from "./analise.js";
 import { emails, paginaEmail } from "./emails.js";
 import { esconderDica } from "./graficos.js";
 
 const ECRAS = { inicio: "Início", leads: "Leads", clientes: "Clientes", propostas: "Propostas", emails: "Emails", pagamentos: "Pagamentos", custos: "Custos", analise: "Análise", metas: "Metas", definicoes: "Definições" };
-const VISTAS = { ...V, custos, analise, emails };
+const VISTAS = { ...V, ...carteira, custos, analise, emails };
 const caminho = (ecra) => (ecra === "inicio" ? "/" : `/${ecra}`);
 
 /** Muda de página sem recarregar; o "?demo" acompanha. */
@@ -118,6 +119,7 @@ const acoes = {
   lerImagens: (imagens) => store.lerImagens(imagens),
   guardarImagens: (imagens) => store.guardarImagens(imagens),
   removerImagens: (caminhos) => store.removerImagens(caminhos).catch((erro) => console.warn("Imagens por apagar no depósito:", erro)),
+  guardarUnidade: (valores) => alterar(() => store.guardarUnidade(valores)),
   guardar: (tabela, valores, id) => alterar(() => (id ? store.atualizar(tabela, id, valores) : store.inserir(tabela, valores))),
   async novoCliente(valores, contacto) {
     let novo;

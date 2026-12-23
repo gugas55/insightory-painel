@@ -207,10 +207,11 @@ function controlo(c, valor) {
     return h("div", { class: "checks", id }, c.opcoes.map(([v, t]) =>
       h("label", null, h("input", { type: "checkbox", value: v, checked: marcados.has(v) }), t)));
   }
-  return h("input", {
-    id, type: c.tipo || "text", value: valor ?? "", required: c.obrigatorio,
+  const campo = h("input", {
+    id, type: c.tipo || "text", value: valor ?? "", required: c.obrigatorio, list: c.sugestoes ? `${id}-sugestoes` : null,
     step: c.tipo === "number" ? c.passo || "0.01" : null, min: c.tipo === "number" ? c.minimo ?? 0 : null, max: c.maximo,
   });
+  return c.sugestoes ? h("span", { class: "campo__sugestoes" }, campo, h("datalist", { id: `${id}-sugestoes` }, c.sugestoes.map((v) => h("option", { value: v })))) : campo;
 }
 
 function ler(c, el) {
@@ -222,12 +223,12 @@ function ler(c, el) {
     if (escrito && !iso) throw new Error(`${c.rotulo}: ${FORMATO_DATA}`);
     return iso;
   }
-  const texto = el.value.trim();
+  const texto = (c.sugestoes ? el.querySelector("input") : el).value.trim();
   if (c.tipo === "number") return texto === "" ? (c.vazio === undefined ? 0 : c.vazio) : Number(texto);
   return texto === "" ? null : texto;
 }
 
-/** Formulário num diálogo. campos: {nome, rotulo, tipo, opcoes, obrigatorio, ajuda, largo}. */
+/** Formulário num diálogo. campos: {nome, rotulo, tipo, opcoes, sugestoes, obrigatorio, ajuda, largo}. */
 export function formulario({ titulo, campos, valores = {}, guardar, apagar }) {
   const controlos = new Map(campos.map((c) => [c, controlo(c, valores[c.nome])]));
   const erro = h("p", { class: "erro", role: "alert" });

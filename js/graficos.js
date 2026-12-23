@@ -8,15 +8,20 @@ export const mesLongo = (m) => `${MESES[Number(m.slice(5)) - 1]} ${m.slice(0, 4)
 let dica;
 export const esconderDica = () => dica?.remove();
 
+/** Caixa com um título e linhas [nome, valor], centrada em x e acima de y. */
+export function mostrarDica(x, y, titulo, linhas) {
+  esconderDica();
+  dica = h("div", { class: "dica", role: "tooltip" }, h("strong", null, titulo), linhas.map(([nome, valor]) => h("div", null, h("span", null, nome), h("b", null, valor))));
+  document.body.append(dica);
+  dica.style.left = `${Math.max(8, Math.min(x - dica.offsetWidth / 2, innerWidth - dica.offsetWidth - 8))}px`;
+  dica.style.top = `${Math.max(8, y - dica.offsetHeight - 6)}px`;
+}
+
 /** Valores de um mês numa caixa junto à coluna; o mesmo texto serve de nome acessível. */
 function comDica(el, titulo, linhas) {
   const mostrar = () => {
-    esconderDica();
-    dica = h("div", { class: "dica", role: "tooltip" }, h("strong", null, titulo), linhas.map(([nome, valor]) => h("div", null, h("span", null, nome), h("b", null, valor))));
-    document.body.append(dica);
     const alvo = el.getBoundingClientRect();
-    dica.style.left = `${Math.max(8, Math.min(alvo.left + alvo.width / 2 - dica.offsetWidth / 2, innerWidth - dica.offsetWidth - 8))}px`;
-    dica.style.top = `${Math.max(8, alvo.top - dica.offsetHeight - 6)}px`;
+    mostrarDica(alvo.left + alvo.width / 2, alvo.top, titulo, linhas);
   };
   el.tabIndex = 0;
   el.setAttribute("aria-label", `${titulo}: ${linhas.map(([n, v]) => `${n} ${v}`).join(", ")}`);
@@ -61,7 +66,7 @@ export function colunas({ meses, series, empilhadas = false, semTexto = "Sem val
 }
 
 const SVG = "http://www.w3.org/2000/svg";
-function svg(tag, atributos) {
+export function svg(tag, atributos) {
   const el = document.createElementNS(SVG, tag);
   for (const [k, v] of Object.entries(atributos)) el.setAttribute(k, v);
   return el;

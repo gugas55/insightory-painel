@@ -1,6 +1,8 @@
 // Os ecrãs. Cada um recebe o contexto {d: dados, hoje, acoes, estado: filtros} e devolve elementos.
 import * as L from "./logic.js";
 import { h, euros, eurosCurto, dataPT, MESES, botao, tabela, barra, formulario } from "./ui.js";
+import { UNIDADE_HOTELEIRA } from "./regioes.js";
+import { fichaUnidade, formUnidade } from "./unidade.js";
 
 /** "potencial" é uma lead (página Leads); ativos e inativos são os clientes. Os valores na base de dados ficam os mesmos. */
 export const CLIENTE = { potencial: "Lead", ativo: "Ativo", antigo: "Inativo" };
@@ -9,10 +11,10 @@ const listaDe = (cliente) => (ehLead(cliente) ? "/leads" : "/clientes");
 export const PROJETO = { por_iniciar: "Por iniciar", em_curso: "Em curso", em_pausa: "Em pausa", concluido: "Concluído", cancelado: "Cancelado" };
 export const PROPOSTA = { negociacao: "Em negociação", enviada: "Enviada", rascunho: "Rascunho", aceite: "Aceite", recusada: "Recusada" };
 
-const porNome = (a, b) => a.nome.localeCompare(b.nome, "pt");
+export const porNome = (a, b) => a.nome.localeCompare(b.nome, "pt");
 const porVencimento = (a, b) => a.vence_em.localeCompare(b.vence_em);
 const achar = (lista, id) => lista.find((x) => x.id === id);
-const estadoTag = (chave, texto) => h("span", { class: `estado estado--${chave}` }, texto);
+export const estadoTag = (chave, texto) => h("span", { class: `estado estado--${chave}` }, texto);
 const ligacaoCliente = (cliente) => (cliente ? h("a", { href: `${listaDe(cliente)}/${cliente.id}` }, cliente.nome) : "");
 
 function de(d, projetoId) {
@@ -38,6 +40,7 @@ export function formCliente(c, cliente, padrao = "ativo") {
       { nome: "estado", rotulo: "Estado", tipo: "select", opcoes: Object.entries(CLIENTE) },
       ...(c.d.emailsAtivos ? [{ nome: "entidade", rotulo: "Tipo", tipo: "select", opcoes: [["", "Por definir"], ["empresa", "Empresa"], ["individual", "Pessoa singular"]],
         ajuda: "Avisa-te antes de enviar emails comerciais a pessoas singulares." }] : []),
+      ...(c.d.unidadesAtivas ? [{ nome: "tipologia", rotulo: "Tipologia", sugestoes: [...new Set([UNIDADE_HOTELEIRA, ...c.d.clientes.map((x) => x.tipologia).filter(Boolean)])] }] : []),
       { nome: "nif", rotulo: "NIF" },
       { nome: "website", rotulo: "Website", tipo: "url" },
       { nome: "origem", rotulo: "Como chegou até nós" },
@@ -268,99 +271,7 @@ export function inicio(c) {
   ];
 }
 
-/* ---------- Clientes ---------- */
-
-export function clientes(c) {
-  const corpo = h("div", null);
-  const contagem = h("span", { class: "total" });
-  const desenhar = () => {
-    const procura = (c.estado.procura || "").toLowerCase();
-    const lista = [...c.d.clientes].sort(porNome).filter((cl) => {
-      if (ehLead(cl)) return false; // as leads têm a sua página
-      if (c.estado.filtroCliente && cl.estado !== c.estado.filtroCliente) return false;
-      const contactos = c.d.contactos.filter((k) => k.cliente_id === cl.id).map((k) => `${k.nome} ${k.email} ${k.telefone}`);
-      return !procura || [cl.nome, cl.nif, ...contactos].join(" ").toLowerCase().includes(procura);
-    });
-    contagem.textContent = lista.length === 1 ? "1 cliente" : `${lista.length} clientes`;
-    corpo.replaceChildren(tabela(
-      [{ titulo: "Cliente" }, { titulo: "Estado" }, { titulo: "Contacto" }, { titulo: "Projetos", num: true }, { titulo: "Recebido", num: true }, { titulo: "Em atraso", num: true }],
-      lista.map((cl) => {
-        const projetos = c.d.projetos.filter((p) => p.cliente_id === cl.id);
-        const ids = new Set(projetos.map((p) => p.id));
-        const pagos = c.d.pagamentos.filter((p) => ids.has(p.projeto_id));
-        const contactos = c.d.contactos.filter((k) => k.cliente_id === cl.id);
-        const principal = contactos.find((k) => k.principal) || contactos[0];
-        const atraso = L.soma(pagos.filter((p) => L.estadoPagamento(p, c.hoje) === "atraso").map((p) => p.valor));
-        return { celulas: [
-          h("a", { href: `/clientes/${cl.id}`, class: "forte" }, cl.nome),
-          estadoTag(cl.estado, CLIENTE[cl.estado]),
-          principal ? [principal.nome, principal.telefone && ` · ${principal.telefone}`] : "",
-          projetos.length,
-          euros(L.soma(pagos.filter((p) => p.recebido_em).map((p) => p.valor))),
-          h("span", { class: atraso ? "atraso" : "" }, euros(atraso)),
-        ] };
-      }),
-      c.d.clientes.some((cl) => !ehLead(cl)) ? "Nenhum cliente corresponde à procura." : "Ainda não há clientes. Uma lead passa a cliente quando a convertes ou quando uma proposta é aceite."));
-  };
-  desenhar();
-  return [
-    cabecalho("Clientes", botao("Novo cliente", () => formCliente(c), "btn--cheio")),
-    h("section", { class: "painel" },
-      h("div", { class: "painel__barra" },
-        h("input", { type: "search", placeholder: "Procurar por nome, NIF, email ou telefone", "aria-label": "Procurar clientes", value: c.estado.procura || "",
-          oninput: (e) => { c.estado.procura = e.target.value; desenhar(); } }),
-        h("select", { "aria-label": "Filtrar por estado", onchange: (e) => { c.estado.filtroCliente = e.target.value; desenhar(); } },
-          [["", "Ativos e inativos"], ["ativo", CLIENTE.ativo], ["antigo", CLIENTE.antigo]].map(([v, t]) => h("option", { value: v, selected: v === (c.estado.filtroCliente || "") }, t))),
-        contagem),
-      corpo),
-  ];
-}
-
-/* ---------- Leads ---------- */
-
-export function leads(c) {
-  const corpo = h("div", null);
-  const contagem = h("span", { class: "total" });
-  const desenhar = () => {
-    const procura = (c.estado.procuraLead || "").toLowerCase();
-    const lista = c.d.clientes.filter(ehLead)
-      .sort((a, b) => (b.criado_em || "").localeCompare(a.criado_em || "") || porNome(a, b)) // as mais recentes primeiro
-      .filter((cl) => {
-        const contactos = c.d.contactos.filter((k) => k.cliente_id === cl.id).map((k) => `${k.nome} ${k.email} ${k.telefone}`);
-        return !procura || [cl.nome, cl.nif, cl.origem, ...contactos].join(" ").toLowerCase().includes(procura);
-      });
-    contagem.textContent = lista.length === 1 ? "1 lead" : `${lista.length} leads`;
-    corpo.replaceChildren(tabela(
-      [{ titulo: "Lead" }, { titulo: "Contacto" }, { titulo: "Email" }, { titulo: "Origem" }, { titulo: "Propostas", num: true }, { titulo: "" }],
-      lista.map((cl) => {
-        const contactos = c.d.contactos.filter((k) => k.cliente_id === cl.id);
-        const principal = contactos.find((k) => k.principal) || contactos[0];
-        const projetos = new Set(c.d.projetos.filter((p) => p.cliente_id === cl.id).map((p) => p.id));
-        return { celulas: [
-          h("a", { href: `/leads/${cl.id}`, class: "forte" }, cl.nome),
-          principal ? [principal.nome, principal.telefone && ` · ${principal.telefone}`] : "",
-          principal?.email ? h("a", { href: `mailto:${principal.email}` }, principal.email) : "",
-          cl.origem || "",
-          c.d.propostas.filter((p) => projetos.has(p.projeto_id)).length,
-          botao("Converter em cliente", () => c.acoes.converterEmCliente(cl), "btn--linha"),
-        ] };
-      }),
-      c.d.clientes.some(ehLead) ? "Nenhuma lead corresponde à procura." : "Ainda não há leads. Importa uma lista de emails ou cria a primeira."));
-  };
-  desenhar();
-  return [
-    cabecalho("Leads", [
-      botao("Importar emails", () => c.acoes.ir("/leads/importar"), "btn--linha"),
-      botao("Nova lead", () => formCliente(c, undefined, "potencial"), "btn--cheio"),
-    ]),
-    h("section", { class: "painel" },
-      h("div", { class: "painel__barra" },
-        h("input", { type: "search", placeholder: "Procurar por nome, email, telefone ou origem", "aria-label": "Procurar leads", value: c.estado.procuraLead || "",
-          oninput: (e) => { c.estado.procuraLead = e.target.value; desenhar(); } }),
-        contagem),
-      corpo),
-  ];
-}
+/* ---------- importar leads (as listas de Leads e Clientes estão em carteira.js) ---------- */
 
 /** Colar emails (ou escolher um CSV), ver o que entra e importar como leads, cada uma com o seu contacto. */
 export function importarLeads(c) {
@@ -446,7 +357,8 @@ export function cliente(c, id) {
   const lead = ehLead(cl);
   const contactos = c.d.contactos.filter((k) => k.cliente_id === id).sort((a, b) => b.principal - a.principal);
   const projetos = c.d.projetos.filter((p) => p.cliente_id === id);
-  const ficha = [["NIF", cl.nif], ["Origem", cl.origem], ["Website", /^https?:\/\//i.test(cl.website || "") ? h("a", { href: cl.website, target: "_blank", rel: "noopener noreferrer" }, cl.website) : cl.website],
+  const unidade = c.d.unidades.find((u) => u.cliente_id === id);
+  const ficha = [["Tipologia", cl.tipologia], ["NIF", cl.nif], ["Origem", cl.origem], ["Website", /^https?:\/\//i.test(cl.website || "") ? h("a", { href: cl.website, target: "_blank", rel: "noopener noreferrer" }, cl.website) : cl.website],
     ["Objetivo", cl.objetivo], ["Notas", cl.notas]].filter(([, v]) => v);
 
   return [
@@ -455,6 +367,8 @@ export function cliente(c, id) {
       lead ? botao("Converter em cliente", () => c.acoes.converterEmCliente(cl), "btn--cheio") : null,
       botao(lead ? "Editar lead" : "Editar cliente", () => formCliente(c, cl))),
     ficha.length ? h("section", { class: "painel" }, h("dl", { class: "ficha painel__corpo" }, ficha.map(([t, v]) => h("div", null, h("dt", null, t), h("dd", null, v))))) : null,
+    c.d.unidadesAtivas ? seccao("Morada e características", botao(unidade ? "Editar" : "Adicionar morada", () => formUnidade(c, cl, unidade), "btn--linha"),
+      unidade ? fichaUnidade(unidade) : h("p", { class: "vazio" }, "Sem morada. Com o distrito e o concelho, passa a aparecer no mapa.")) : null,
     seccao("Contactos", botao("Adicionar contacto", () => formContacto(c, id), "btn--linha"),
       tabela([{ titulo: "Nome" }, { titulo: "Cargo" }, { titulo: "Email" }, { titulo: "Telefone" }],
         contactos.map((k) => ({ celulas: [
@@ -592,7 +506,7 @@ export function metas(c) {
 /* ---------- Definições ---------- */
 
 const EXPORTAR = {
-  clientes: ["nome", "nif", "estado", "website", "origem", "objetivo", "notas"],
+  clientes: ["nome", "tipologia", "nif", "estado", "website", "origem", "objetivo", "notas"],
   contactos: ["cliente", "nome", "cargo", "email", "telefone", "principal"],
   projetos: ["cliente", "nome", "estado", "inicio", "fim", "servicos", "objetivo", "notas"],
   propostas: ["cliente", "projeto", "titulo", "estado", "valor_unico", "prestacoes", "valor_mensal", "meses", "iva", "enviada_em", "decidida_em", "proximo_passo", "proximo_contacto", "notas"],

@@ -505,14 +505,29 @@ function novoEmail(c) {
 
   const campo = campoEmail("email");
 
-  const contactos = h("select", { id: "email-contacto" },
-    h("option", { value: "" }, "Escolhe um contacto"),
-    [...c.d.clientes].sort(porNome).map((cl) => {
-      const ks = c.d.contactos.filter((k) => k.cliente_id === cl.id);
-      return ks.length ? h("optgroup", { label: cl.nome }, ks.map((k) =>
+  // são milhares de contactos: a lista mostra os primeiros e a caixa de procura encontra os outros
+  const MAX_CONTACTOS = 200;
+  const contactosDe = new Map();
+  for (const k of c.d.contactos) contactosDe.set(k.cliente_id, [...(contactosDe.get(k.cliente_id) || []), k]);
+  const comContactos = [...c.d.clientes].filter((cl) => contactosDe.has(cl.id)).sort((a, b) => (a.estado === "potencial") - (b.estado === "potencial") || porNome(a, b));
+  const contactos = h("select", { id: "email-contacto" });
+  const listarContactos = (procura = "") => {
+    const palavras = L.semAcentos(procura).split(/\s+/).filter(Boolean);
+    const grupos = [];
+    let encontrados = 0;
+    for (const cl of comContactos) {
+      const ks = contactosDe.get(cl.id).filter((k) => k.id === r.contacto_id || palavras.every((p) => L.semAcentos(`${cl.nome} ${k.nome} ${k.email}`).includes(p)));
+      encontrados += ks.length;
+      if (ks.length && (encontrados <= MAX_CONTACTOS || ks.some((k) => k.id === r.contacto_id))) grupos.push(h("optgroup", { label: cl.nome }, ks.map((k) =>
         h("option", { value: k.id, disabled: Boolean(bloqueio(k)), selected: k.id === r.contacto_id },
-          `${k.nome}${k.email ? ` <${k.email}>` : ""}${bloqueio(k) ? ` (${bloqueio(k)})` : ""}`))) : null;
-    }));
+          `${k.nome}${k.email ? ` <${k.email}>` : ""}${bloqueio(k) ? ` (${bloqueio(k)})` : ""}`))));
+    }
+    contactos.replaceChildren(h("option", { value: "" }, palavras.length ? (encontrados ? "Escolhe um dos encontrados" : "Nenhum contacto encontrado") : "Escolhe um contacto"), ...grupos,
+      ...(encontrados > MAX_CONTACTOS ? [h("option", { disabled: true }, `Mais ${encontrados - MAX_CONTACTOS}: procura pelo nome ou email`)] : []));
+  };
+  listarContactos();
+  const procurarContacto = h("input", { type: "search", placeholder: "Procurar por nome ou email", "aria-label": "Procurar contacto", autocomplete: "off",
+    oninput: (e) => listarContactos(e.target.value) });
   const propostas = h("select", { id: "email-proposta" });
   const modelos = h("select", { id: "email-modelo", disabled: !c.d.modelos.length },
     h("option", { value: "" }, c.d.modelos.length ? "Em branco" : "Ainda não tens modelos"),
@@ -712,7 +727,7 @@ function novoEmail(c) {
     h("div", { class: "compor" },
       h("section", { class: "painel" },
         h("div", { class: "painel__corpo campos" },
-          campo("Para", "contacto", contactos),
+          campo("Para", "contacto", h("div", { class: "escolha" }, procurarContacto, contactos)),
           campo("Proposta (opcional)", "proposta", propostas, "Preenche {{proposta}}, {{valor}} e {{proximo_passo}}.", false),
           campo("Modelo (opcional)", "modelo", modelos, "Mudar o contacto depois de preencher não altera o texto já escrito.", false),
           campo("Cabeçalho", "marca", marca, "A marca no topo do email. Sai sempre de geral@insightorylab.com.", false),

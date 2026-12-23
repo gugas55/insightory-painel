@@ -70,6 +70,8 @@ Para retirar um admin: `delete from public.painel_admins where user_id = (select
 
 Palavra-passe esquecida: redefinir em Authentication → Users.
 
+10. **Mapa** (páginas Leads e Clientes): no SQL Editor, colar `sql/unidades.sql` e **Run**. Cria a coluna `tipologia` nos clientes e a tabela `painel_unidades` (morada, localização e características, uma linha por lead ou cliente). Sem este passo, as duas páginas funcionam só com a lista. Os registos carregam-se à parte (ver *Mapa*).
+
 ## Experimentar sem base de dados
 
 ```bash
@@ -103,6 +105,24 @@ O segundo precisa do Postgres instalado (Homebrew) e testa as regras de acesso n
 - Receita conta pela data em que foi recebida e custos pela data do custo, sem IVA.
 - Os custos registam-se à mão; para entrarem no lucro de um cliente, associe-os ao cliente ou ao projeto.
 - A previsão compara o que está agendado receber com a média dos custos dos 3 meses anteriores.
+
+## Mapa
+
+- É o mesmo mapa em Leads e Clientes. Cada página começa no seu tipo; o filtro *Todos / Leads / Clientes* muda os pontos e a lista. A região e a tipologia escolhidas passam de uma página para a outra.
+- Carregar num distrito abre os concelhos; num concelho, as freguesias (na tabela) e os pontos, que abrem a ficha.
+- **Taxa de conversão** = clientes ÷ (leads + clientes) da região. Contam como clientes os ativos e os inativos, porque já foram convertidos. Não muda com o filtro *Leads / Clientes*.
+- Quem não tem morada conta em "Sem localização". Junta-se na ficha, em *Morada e características*: com o concelho já aparece no mapa; com coordenadas fica no sítio exato.
+- `js/mapa-dados.js` é gerado a partir da CAOP 2025 (Direção-Geral do Território, CC BY 4.0) com `python3 ferramentas/mapa.py Continente.gpkg AcoresOcidental.gpkg AcoresCentralOriental.gpkg Madeira.gpkg`.
+
+**Carregar o registo de empreendimentos.** Os dados são do Turismo de Portugal (dados abertos, CC BY 4.0) e trazem contactos: **os ficheiros nunca podem entrar neste repositório, que é público.**
+
+```bash
+python3 ferramentas/unidades.py registo.xlsx /pasta/fora/do/repositorio Continente.gpkg
+```
+
+Confirma cada ponto contra o concelho da morada (os que caem fora ficam no centro da freguesia ou do concelho, marcados como aproximados) e escreve os ficheiros `carregar-NN.sql`, para correr por ordem depois de `sql/unidades.sql`. Repetir não duplica, porque cada unidade é reconhecida pelo número do RNET. Se uma unidade já tiver ficha no painel, `--ligar=RNET:id-do-cliente` junta-lhe os dados em vez de criar outra. As outras entram como leads, com a tipologia "Unidade Hoteleira". `bash tests/rls.sh /pasta/fora/do/repositorio` experimenta a carga num Postgres temporário.
+
+Muitos contactos são de pessoas singulares. Só ficam marcadas como *Empresa* as entidades com forma jurídica no nome; nas outras, o painel avisa antes de enviar um email comercial.
 
 ## Publicar
 

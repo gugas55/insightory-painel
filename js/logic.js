@@ -304,6 +304,9 @@ export function estadoEmail(email, agora = Date.now()) {
   return agora - Date.parse(email.criado_em) > 2 * 60 * 1000 ? "por_confirmar" : "a_enviar";
 }
 
+/** Para procurar sem distinguir acentos nem maiúsculas. */
+export const semAcentos = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
 /* ---------- importar leads ---------- */
 
 const EMAIL_SOLTO = /[^\s<>,;"'()]+@[^\s<>,;"'()]+\.[^\s<>,;"'()]+/g;

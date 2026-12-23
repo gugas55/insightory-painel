@@ -17,9 +17,11 @@ export const CATEGORIA = {
 const achar = (lista, id) => lista.find((x) => x.id === id);
 
 /** "Cliente ou projeto" num só campo: "" geral, "c:<id>" cliente, "p:<id>" projeto. */
-const opcoesLigacao = (d) => [
+const opcoesLigacao = (d, atual) => [
   ["", "Custo geral da empresa"],
-  ...[...d.clientes].sort((a, b) => a.nome.localeCompare(b.nome, "pt")).flatMap((cl) => [
+  // as leads só entram com projetos (ou se o custo já lhes estiver ligado): são milhares
+  ...d.clientes.filter((cl) => cl.estado !== "potencial" || cl.id === atual || d.projetos.some((p) => p.cliente_id === cl.id))
+    .sort((a, b) => a.nome.localeCompare(b.nome, "pt")).flatMap((cl) => [
     [`c:${cl.id}`, cl.nome],
     ...d.projetos.filter((p) => p.cliente_id === cl.id).map((p) => [`p:${p.id}`, `${cl.nome} · ${p.nome}`]),
   ]),
@@ -44,7 +46,7 @@ function formCusto(c, custo, mes) {
       { nome: "valor", rotulo: "Valor, sem IVA (€)", tipo: "number", obrigatorio: true },
       { nome: "iva", rotulo: "IVA (%)", tipo: "number" },
       { nome: "data", rotulo: "Data", tipo: "date", obrigatorio: true },
-      { nome: "ligacao", rotulo: "Cliente ou projeto", tipo: "select", opcoes: opcoesLigacao(c.d) },
+      { nome: "ligacao", rotulo: "Cliente ou projeto", tipo: "select", opcoes: opcoesLigacao(c.d, custo?.cliente_id) },
       { nome: "notas", rotulo: "Notas", tipo: "textarea" },
     ],
     guardar: ({ ligacao, ...dados }) => c.acoes.guardar("custos", { ...dados, ...ligar(c.d, ligacao) }, custo?.id),

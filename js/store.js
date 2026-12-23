@@ -7,6 +7,7 @@ const PAGINA = 1000;
 const SEM_ACESSO = "Esta conta não tem acesso ao painel.";
 const DEPOSITO = "painel-faturas";
 const SEM_CUSTOS = "Os custos ainda não estão ativos na base de dados (correr sql/custos.sql).";
+const SEM_UNIDADES = "O mapa ainda não está ativo na base de dados (correr sql/unidades.sql).";
 const SEM_EMAILS = "Os emails ainda não estão ativos na base de dados (correr sql/emails.sql).";
 const pasta = (tabela, id) => (tabela === "custos" ? `custos/${id}` : id);
 const DEPOSITO_IMAGENS = "painel-imagens";
@@ -32,6 +33,7 @@ function mensagem(erro) {
   if (/invalid login credentials/i.test(texto)) return "Email ou palavra-passe errados.";
   if (/failed to fetch|network/i.test(texto)) return "Sem ligação ao servidor. Verifique a internet e tente outra vez.";
   if (/painel_custos/i.test(texto) && /schema cache|does not exist/i.test(texto)) return SEM_CUSTOS;
+  if (/painel_unidades|tipologia/i.test(texto) && /schema cache|does not exist/i.test(texto)) return SEM_UNIDADES;
   if (/painel-imagens|'imagens' column|column [^ ]*imagens/i.test(texto)) return SEM_IMAGENS;
   if (/painel_(modelos|emails|remetente)/i.test(texto) && /schema cache|does not exist/i.test(texto)) return SEM_EMAILS;
   if (/fatura_|bucket not found|painel-faturas/i.test(texto)) return "As faturas ainda não estão ativas na base de dados (correr sql/faturas.sql).";
@@ -57,14 +59,17 @@ function storeSupabase({ url, chave }) {
     }
   };
 
-  const tudo = async (nome) => {
-    const linhas = [];
-    for (let de = 0; ; de += PAGINA) {
-      const parte = ok(await t(nome).select("*").order("id").range(de, de + PAGINA - 1));
-      linhas.push(...parte);
-      if (parte.length < PAGINA) return linhas;
-    }
+  /** Todas as linhas de uma tabela. A primeira página traz o total; as outras pedem-se ao mesmo tempo. */
+  const tudo = async (nome, chaveDaTabela = "id") => {
+    const pagina = (de, opcoes) => t(nome).select("*", opcoes).order(chaveDaTabela).range(de, de + PAGINA - 1);
+    const primeira = await pagina(0, { count: "exact" });
+    const linhas = ok(primeira);
+    const resto = Array.from({ length: Math.max(0, Math.ceil(primeira.count / PAGINA) - 1) }, (_, i) => pagina((i + 1) * PAGINA));
+    for (const parte of await Promise.all(resto)) linhas.push(...ok(parte));
+    return linhas;
   };
+  // as unidades são milhares e quase não mudam: leem-se uma vez por sessão e atualizam-se aqui quando se guardam no painel
+  let unidadesLidas = null;
 
   /** Chama a função enviar-email. Os erros dela vêm em português no corpo; os do gateway são traduzidos aqui. */
   const chamarEmail = async (corpo) => {
@@ -117,7 +122,15 @@ function storeSupabase({ url, chave }) {
         if (erro.message !== SEM_EMAILS) throw erro;
         emailsAtivos = false;
       }
-      return { ...Object.fromEntries(TABELAS.map((nome, i) => [nome, listas[i]])), admins, custos, custosAtivos, modelos, emails, remetente, emailsAtivos };
+      // e o mapa: sem sql/unidades.sql, as páginas Leads e Clientes funcionam só com a lista
+      let unidadesAtivas = true;
+      try {
+        unidadesLidas ||= await tudo("unidades", "cliente_id");
+      } catch (erro) {
+        if (erro.message !== SEM_UNIDADES) throw erro;
+        unidadesAtivas = false;
+      }
+      return { ...Object.fromEntries(TABELAS.map((nome, i) => [nome, listas[i]])), admins, custos, custosAtivos, modelos, emails, remetente, emailsAtivos, unidades: unidadesLidas || [], unidadesAtivas };
     },
     inserir: async (nome, linha) => ok(await t(nome).insert(linha).select().single()),
     atualizar: async (nome, id, alteracao) => ok(await t(nome).update(alteracao).eq("id", id).select().single()),
@@ -126,6 +139,12 @@ function storeSupabase({ url, chave }) {
     // parcelas repetidas são ignoradas, para dois admins ao mesmo tempo não duplicarem mensalidades
     inserirParcelas: async (linhas) =>
       linhas.length ? ok(await t("pagamentos").upsert(linhas, { onConflict: "proposta_id,tipo,parcela", ignoreDuplicates: true })) : null,
+
+    /** Morada e características de um cliente: uma linha por cliente, criada ou atualizada. */
+    async guardarUnidade(valores) {
+      const linha = ok(await t("unidades").upsert(valores, { onConflict: "cliente_id" }).select().single());
+      unidadesLidas = [...(unidadesLidas || []).filter((u) => u.cliente_id !== linha.cliente_id), linha];
+    },
 
     // a linha do remetente é única (id = true); o upsert cria-a se alguém a tiver apagado à mão
     guardarRemetente: async (valores) => ok(await t("remetente").upsert({ id: true, ...valores, atualizado_em: new Date().toISOString() }).select().single()),
@@ -273,7 +292,36 @@ function dadosDemo() {
     botao_texto: null, botao_url: null, estado: "enviado", erro: null, criado_em: `${somaDias(hoje, -20)}T10:30:00.000Z`, enviado_em: `${somaDias(hoje, -20)}T10:30:02.000Z`,
   }];
   const remetente = { id: true, designacao: "Empresa de Demonstração, Lda.", nif: "500000000", morada: null, assina_nome: "Nome Exemplo", assina_cargo: "Fundador", telefone: "910 000 000", website: "exemplo.pt", texto_remocao: null };
-  return { servicos, clientes, contactos, projetos, propostas, pagamentos, metas, custos, custosAtivos: true, modelos, emails, remetente, emailsAtivos: true, admins: [{ nome: "Demonstração", criado_em: hoje }] };
+  return { servicos, clientes, contactos, projetos, propostas, pagamentos, metas, custos, custosAtivos: true, modelos, emails, remetente, emailsAtivos: true, unidades: [], unidadesAtivas: true, admins: [{ nome: "Demonstração", criado_em: hoje }] };
+}
+
+/** Unidades inventadas em todos os concelhos do continente, para o mapa da demonstração ter o que mostrar. */
+async function unidadesDemo(dados) {
+  const { MAPA } = await import("./mapa-dados.js");
+  const p = MAPA.projecao.continente;
+  let semente = 7;
+  const acaso = () => (semente = (semente * 16807) % 2147483647) / 2147483647; // sempre os mesmos pontos
+  const tipos = ["Hotel", "Casa de Campo", "Agroturismo", "Hotel Rural"];
+  const unidade = (cliente_id, distrito, concelho, n) => ({
+    cliente_id, rnet: null, tipo: tipos[n % 4], categoria: n % 4 ? "Sem categoria" : `${2 + (n % 3)} estrelas`, exploradora: "Empresa de Demonstração, Lda.", proprietaria: null,
+    morada: `Rua Inventada, ${n + 1}`, codigo_postal: "0000-000", localidade: concelho.nome, freguesia: "Freguesia Exemplo", concelho: concelho.nome, distrito: distrito.nome,
+    alojamentos: 4 + (n % 40), camas: 8 + (n % 40) * 2, quartos: 4 + (n % 40), spa: n % 5 === 0, golfe: false, salas_reuniao: n % 3 === 0, abertura: `${2000 + (n % 26)}-05-01`,
+    latitude: p.lat0 - (concelho.centro[1] - p.y + (acaso() - 0.5) * 160) / p.ky, longitude: p.lon0 + (concelho.centro[0] - p.x + (acaso() - 0.5) * 160) / p.kx, localizacao_aproximada: false,
+  });
+  let n = 0;
+  for (const distrito of MAPA.distritos.filter((d) => !["Madeira", "Açores"].includes(d.nome))) {
+    for (const concelho of distrito.concelhos) {
+      for (let i = 0; i < 2; i += 1, n += 1) {
+        const id = `u${n}`;
+        dados.clientes.push({ id, nome: `Unidade Inventada ${n + 1}`, nif: null, estado: acaso() < 0.12 ? "ativo" : "potencial", website: null, origem: "Demonstração", objetivo: null, notas: null, entidade: "empresa", tipologia: "Unidade Hoteleira" });
+        dados.contactos.push({ id: `ku${n}`, cliente_id: id, nome: "Empresa de Demonstração, Lda.", cargo: "Entidade exploradora", email: `unidade${n + 1}@exemplo.pt`, telefone: null, principal: true, nao_contactar: false });
+        dados.unidades.push(unidade(id, distrito, concelho, n));
+      }
+    }
+  }
+  const lisboa = MAPA.distritos.find((d) => d.nome === "Lisboa");
+  dados.unidades.push({ ...unidade("c1", lisboa, lisboa.concelhos.find((x) => x.nome === "Cascais"), 0) });
+  dados.clientes[0].tipologia = "Unidade Hoteleira";
 }
 
 // PDF mínimo, só para o modo de demonstração ter uma fatura que se possa abrir.
@@ -293,6 +341,7 @@ function storeMemoria() {
     ficheiros.set(comFatura.fatura_ficheiro, new File([PDF_DEMO], "FT-2026-014.pdf", { type: "application/pdf" }));
   }
   let contador = 0;
+  let prontas = null;
   const copia = (v) => JSON.parse(JSON.stringify(v));
   /** As mesmas regras da função: conteúdo válido, contacto com email e que se pode contactar, remetente preenchido para enviar. */
   const emailDemo = async (pedido, soPrevia) => {
@@ -326,13 +375,22 @@ function storeMemoria() {
     for (const [filho, chave] of dependentes[nome] || []) {
       for (const l of dados[filho].filter((x) => x[chave] === id)) await apagar(filho, l.id);
     }
+    if (nome === "clientes") dados.unidades = dados.unidades.filter((u) => u.cliente_id !== id);
     dados[nome] = dados[nome].filter((l) => l.id !== id);
   };
   return {
     sessao: async () => "demonstracao@localhost",
     entrar: async () => "demonstracao@localhost",
     sair: async () => {},
-    carregar: async () => copia(dados),
+    async carregar() {
+      await (prontas ||= unidadesDemo(dados));
+      return copia(dados);
+    },
+    async guardarUnidade(valores) {
+      const atual = dados.unidades.find((u) => u.cliente_id === valores.cliente_id);
+      if (atual) Object.assign(atual, valores);
+      else dados.unidades.push({ localizacao_aproximada: false, ...valores });
+    },
     inserir,
     apagar,
     async atualizar(nome, id, alteracao) {
