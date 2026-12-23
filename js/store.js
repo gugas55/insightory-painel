@@ -104,7 +104,7 @@ function storeSupabase({ url, chave }) {
       await sb.auth.signOut();
     },
     async carregar() {
-      const listas = await Promise.all(TABELAS.map(tudo));
+      const listas = await Promise.all(TABELAS.map((nome) => tudo(nome)));
       const admins = ok(await t("admins").select("nome, criado_em"));
       // os custos são um acrescento: sem sql/custos.sql o resto do painel continua a funcionar
       let custos = [];
