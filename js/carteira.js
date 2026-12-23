@@ -123,10 +123,10 @@ function pagina(c, ecra) {
     const visiveis = encontradas.slice(0, limite);
     const soClientes = so === "clientes";
     const colunas = (soClientes
-      ? [["Cliente", 21], ["Estado", 10], ["Contacto", 22], ["Morada", 19], ["Projetos", 9, true], ["Recebido", 14, true], ["", 12]]
-      : so === "leads" ? [["Lead", 24], ["Contacto", 26], ["Morada", 23], ["Capacidade", 13], ["", 14]]
-        : [["Nome", 21], ["Estado", 10], ["Contacto", 23], ["Morada", 20], ["Capacidade", 12], ["", 14]])
-      .map(([titulo, largura, num]) => ({ titulo, num, largura: `${largura}%` }));
+      ? [["Cliente", 20], ["Estado", 10], ["Contacto", 18], ["Morada", 13], ["Projetos", 9, true], ["Recebido", 13, true], [""]]
+      : so === "leads" ? [["Lead", 24], ["Contacto", 24], ["Morada", 21], ["Capacidade", 14], [""]]
+        : [["Nome", 20], ["Estado", 10], ["Contacto", 20], ["Morada", 19], ["Capacidade", 13], [""]])
+      .map(([titulo, largura, num]) => ({ titulo, num, largura: largura ? `${largura}%` : "var(--coluna-botao)" })); // a dos botões tem a medida deles, para nunca ficarem por cima do valor ao lado
     const vazio = linhas.some((l) => so === "todos" || l.lead === (so === "leads"))
       ? (onde ? `Nenhum resultado em ${onde} com estes filtros.` : "Nenhum resultado com estes filtros.")
       : soClientes ? "Ainda não há clientes. Uma lead passa a cliente quando a convertes ou quando uma proposta é aceite." : "Ainda não há leads. Importa uma lista de emails ou cria a primeira.";

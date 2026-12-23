@@ -24,8 +24,10 @@
   --controlo: 40px; /* altura única de botões, campos e listas */
   --botao: 176px; /* largura única dos botões das páginas */
   --botao-curto: 104px; /* nas tabelas, janelas e filtros, onde a outra não cabe */
+  --coluna-botao: calc(var(--botao-curto) + 32px); /* o botão e as margens da célula */
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; } /* o que está escondido não volta por causa de um display */
 body { font: 400 15px/1.5 "General Sans", system-ui, sans-serif; color: var(--tinta); background: var(--fundo); font-variant-numeric: tabular-nums; }
 a { color: inherit; text-underline-offset: 3px; }
 h1, h2, h3, h4, strong { font-weight: 600; letter-spacing: -0.02em; }
@@ -193,7 +195,6 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .campos { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .campo { display: flex; flex-direction: column; gap: var(--e1); min-width: 0; }
 .campo--largo { grid-column: 1 / -1; }
-.campo[hidden] { display: none; }
 .campo label { font-size: 13px; font-weight: 500; }
 .campo small { color: var(--suave); font-size: 12px; }
 .campo input[type="checkbox"] { align-self: flex-start; margin-top: var(--e2); }
@@ -280,10 +281,8 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .compor > .painel:last-child { position: sticky; top: calc(60px + var(--e4)); }
 .compor textarea { min-height: 220px; resize: vertical; }
 .previsao { display: block; width: 100%; height: min(760px, 80dvh); border: 0; border-top: 1px solid var(--linha); background: var(--fundo); }
-.previsao[hidden] { display: none; }
 .previsao__assunto { padding: var(--e3) var(--recuo); border-top: 1px solid var(--linha); font-weight: 600; overflow-wrap: anywhere; }
 .previsao__assunto small { display: block; font-weight: 400; color: var(--suave); }
-.previsao__assunto[hidden] { display: none; }
 .compor .nota:empty { display: none; }
 .compor .painel__topo select { width: auto; min-width: 0; }
 .compor p.erro.campo:empty { display: none; }
@@ -377,7 +376,6 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .mapa__legenda .ponto-cliente { width: 11px; height: 11px; background: var(--cliente); }
 .regioes { max-height: 332px; overflow: auto; }
 .regioes--zona { max-height: 216px; } /* com uma região escolhida, a lista tem de ficar à vista */
-.regioes[hidden] { display: none; }
 .regioes .tabela thead th { position: sticky; top: 0; z-index: 1; }
 .regioes .tabela td { padding-block: 5px; cursor: pointer; }
 .regioes__vazia { color: var(--suave); }
@@ -386,7 +384,7 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .celula small { font-size: 13px; }
 .celula__acoes { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--e2); }
 .tabela .celula .atraso { color: var(--alerta); }
-.tabela--carteira td { vertical-align: top; }
+@media (min-width: 761px) { .tabela--carteira th, .tabela--carteira td { padding-inline: var(--e2); } } /* são muitas colunas: menos margem para não partir nomes */
 .tabela tr.detalhe > td, .tabela tr.detalhe:hover { background: var(--fundo-suave); }
 .unidade { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--e5); padding: var(--e4) var(--recuo); }
 .detalhe .unidade { padding: var(--e2) 0; }
