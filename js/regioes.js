@@ -2,6 +2,22 @@
 import { semAcentos } from "./logic.js";
 
 export const UNIDADE_HOTELEIRA = "Unidade Hoteleira";
+export const ASSOCIACAO_ACADEMICA = "Associação Académica";
+export const NAO_HOTELEIRA = "Não Hoteleira";
+const DE_ALOJAMENTO = ["alojamentos", "camas"];
+const DE_ENTIDADE = ["tipo", "categoria", "exploradora", "proprietaria"];
+
+/** As tipologias a escolher: as três da casa e as que já foram escritas à mão nos clientes. */
+export const tipologias = (clientes) => {
+  const casa = [UNIDADE_HOTELEIRA, ASSOCIACAO_ACADEMICA, NAO_HOTELEIRA];
+  return [...casa, ...[...new Set(clientes.map((c) => c.tipologia).filter(Boolean))].filter((t) => !casa.includes(t)).sort(nomes.compare)];
+};
+
+/** Os campos do formulário da morada que não fazem sentido numa tipologia. Por definir: mostram-se todos. */
+export function camposEscondidos(tipologia) {
+  if (!tipologia || tipologia === UNIDADE_HOTELEIRA) return [];
+  return tipologia === ASSOCIACAO_ACADEMICA ? DE_ALOJAMENTO : [...DE_ENTIDADE, ...DE_ALOJAMENTO];
+}
 export const SEM_REGIAO = "Sem localização";
 export const DISTRITOS = ["Aveiro", "Beja", "Braga", "Bragança", "Castelo Branco", "Coimbra", "Évora", "Faro", "Guarda", "Leiria", "Lisboa", "Portalegre", "Porto", "Santarém", "Setúbal", "Viana do Castelo", "Vila Real", "Viseu", "Madeira", "Açores"];
 export const NIVEIS = ["distrito", "concelho", "freguesia"];
@@ -73,6 +89,51 @@ export function porRegiao(linhas, nivel) {
 /** Tira a zona a partir de um nível: subir de um concelho para o distrito, por exemplo. */
 export const ate = (zona, nivel) => Object.fromEntries(NIVEIS.slice(0, NIVEIS.indexOf(nivel) + 1).filter((n) => zona[n]).map((n) => [n, zona[n]]));
 export const nivelSeguinte = (zona) => NIVEIS.find((n) => !zona[n]) || null;
+
+/* ---------- formulário da morada: cada escolha limita as seguintes ---------- */
+
+const simples = (t) => semAcentos(t || "").replace(/^(uniao das )?freguesias? (de|do|da|dos|das) /, "").replace(/[^a-z0-9]+/g, " ").trim();
+/** Sem repetidos (nem os que só mudam num acento ou em "União das freguesias de"); fica o primeiro que aparece. */
+const unicos = (lista) => [...new Map(lista.filter(Boolean).reverse().map((t) => [simples(t), t])).values()].sort(nomes.compare);
+
+/** Os concelhos de um distrito, ou todos: [{distrito, concelho, freguesias}]. `divisoes` é o FREGUESIAS de freguesias.js. */
+const concelhosDe = (divisoes, distrito) => Object.entries(divisoes).filter(([d]) => !distrito || d === distrito)
+  .flatMap(([d, cs]) => Object.entries(cs).map(([concelho, freguesias]) => ({ distrito: d, concelho, freguesias })));
+
+/** O que sugerir em cada campo com o que já está escolhido. As freguesias e localidades só aparecem depois de haver distrito. */
+export function opcoesMorada(divisoes, unidades, { distrito, concelho, freguesia }) {
+  const doDistrito = concelhosDe(divisoes, distrito);
+  const escolhidos = concelho ? doDistrito.filter((x) => simples(x.concelho) === simples(concelho)) : doDistrito;
+  const certo = concelho && escolhidos.length === 1 ? escolhidos[0].concelho : concelho;
+  const aqui = distrito || concelho ? unidades.filter((u) => (!distrito || u.distrito === distrito) && (!concelho || u.concelho === certo)) : [];
+  const daFreguesia = freguesia ? aqui.filter((u) => simples(u.freguesia) === simples(freguesia)) : [];
+  return {
+    concelhos: unicos(doDistrito.map((x) => x.concelho)),
+    // primeiro como já está escrito nas outras fichas, para a contagem por freguesia não se dividir
+    freguesias: distrito || concelho ? unicos([...aqui.map((u) => u.freguesia), ...escolhidos.flatMap((x) => x.freguesias)]) : [],
+    localidades: unicos((daFreguesia.length ? daFreguesia : aqui).map((u) => u.localidade)),
+  };
+}
+
+/** Depois de mudar um campo: apaga o que deixou de bater certo e preenche o que só tem uma resposta. */
+export function acertarMorada(divisoes, zona, mudou) {
+  let { distrito, concelho, freguesia } = zona;
+  const chamado = (x) => simples(x.concelho) === simples(concelho);
+  const tem = (x) => x.freguesias.some((f) => simples(f) === simples(freguesia));
+  if (mudou === "distrito" && distrito && concelho && !concelhosDe(divisoes, distrito).some(chamado)) concelho = "";
+  if (mudou === "freguesia" && freguesia && distrito && !concelho) {
+    const possiveis = concelhosDe(divisoes, distrito).filter(tem);
+    if (possiveis.length === 1) ({ concelho } = possiveis[0]);
+  }
+  if (concelho) {
+    const possiveis = concelhosDe(divisoes, distrito).filter(chamado);
+    if (possiveis.length === 1) ({ distrito, concelho } = possiveis[0]);
+  }
+  // a freguesia só se apaga quando é de outro sítio; um nome que a lista oficial não conhece fica como está
+  if (mudou !== "freguesia" && freguesia && distrito && concelhosDe(divisoes).some(tem)
+    && !concelhosDe(divisoes, distrito).filter((x) => !concelho || chamado(x)).some(tem)) freguesia = "";
+  return { distrito, concelho, freguesia };
+}
 
 /** Latitude e longitude para coordenadas do mapa (as constantes vêm em mapa-dados.js, com os contornos). */
 export function projetar(projecao, latitude, longitude) {

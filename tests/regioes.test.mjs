@@ -77,3 +77,44 @@ test("ponto: sem coordenadas usa o centro do concelho; sem concelho não há pon
   assert.equal(R.ponto(MAPA, { distrito: "Faro" }), null);
   assert.equal(R.ponto(MAPA, null), null);
 });
+
+const { FREGUESIAS } = await import("../js/freguesias.js");
+
+test("freguesias.js tem os mesmos distritos e concelhos do mapa, todos com freguesias", () => {
+  const doMapa = MAPA.distritos.flatMap((d) => d.concelhos.map((c) => `${d.nome}/${c.nome}`)).sort();
+  const daLista = Object.entries(FREGUESIAS).flatMap(([d, cs]) => Object.keys(cs).map((c) => `${d}/${c}`)).sort();
+  assert.deepEqual(daLista, doMapa);
+  assert.ok(Object.values(FREGUESIAS).every((cs) => Object.values(cs).every((f) => f.length)));
+});
+
+test("opcoesMorada: o distrito limita os concelhos e o concelho limita as freguesias e localidades", () => {
+  const unidades = [{ distrito: "Lisboa", concelho: "Sintra", freguesia: "Colares", localidade: "Praia Grande" }, { distrito: "Lisboa", concelho: "Lisboa", freguesia: "Arroios", localidade: "Lisboa" }];
+  const op = (z) => R.opcoesMorada(FREGUESIAS, unidades, z);
+  assert.equal(op({}).concelhos.length, 306); // 308, com Calheta e Lagoa repetidos
+  assert.deepEqual(op({}).freguesias, []);
+  assert.equal(op({ distrito: "Lisboa" }).concelhos.length, 16);
+  assert.ok(!op({ distrito: "Lisboa" }).concelhos.includes("Porto"));
+  const sintra = op({ distrito: "Lisboa", concelho: "sintra" });
+  assert.ok(sintra.freguesias.includes("Colares") && !sintra.freguesias.includes("Arroios"));
+  assert.equal(sintra.freguesias.filter((f) => f === "Colares").length, 1);
+  assert.deepEqual(sintra.localidades, ["Praia Grande"]);
+});
+
+test("acertarMorada: apaga o que deixou de bater certo e preenche o que só tem uma resposta", () => {
+  const ac = (distrito, concelho, freguesia, mudou) => Object.values(R.acertarMorada(FREGUESIAS, { distrito, concelho, freguesia }, mudou));
+  assert.deepEqual(ac("Porto", "Sintra", "Colares", "distrito"), ["Porto", "", ""]);
+  assert.deepEqual(ac("Lisboa", "Sintra", "Colares", "distrito"), ["Lisboa", "Sintra", "Colares"]);
+  assert.deepEqual(ac("", "evora", "", "concelho"), ["Évora", "Évora", ""]);
+  assert.deepEqual(ac("", "Lagoa", "", "concelho"), ["", "Lagoa", ""]); // Faro ou Açores: não adivinha
+  assert.deepEqual(ac("Lisboa", "Cascais", "Colares", "concelho"), ["Lisboa", "Cascais", ""]);
+  assert.deepEqual(ac("Lisboa", "Cascais", "Nome Antigo", "concelho"), ["Lisboa", "Cascais", "Nome Antigo"]);
+  assert.deepEqual(ac("Lisboa", "", "Colares", "freguesia"), ["Lisboa", "Sintra", "Colares"]);
+});
+
+test("tipologias e campos: a associação académica não tem alojamento; as escritas à mão mantêm-se", () => {
+  assert.deepEqual(R.tipologias([{ tipologia: "Restaurante" }, { tipologia: "Unidade Hoteleira" }, {}]), ["Unidade Hoteleira", "Associação Académica", "Não Hoteleira", "Restaurante"]);
+  assert.deepEqual(R.camposEscondidos("Unidade Hoteleira"), []);
+  assert.deepEqual(R.camposEscondidos(""), []);
+  assert.deepEqual(R.camposEscondidos("Associação Académica"), ["alojamentos", "camas"]);
+  assert.equal(R.camposEscondidos("Não Hoteleira").length, 6);
+});

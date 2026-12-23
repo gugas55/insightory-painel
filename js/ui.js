@@ -208,7 +208,7 @@ function controlo(c, valor) {
       h("label", null, h("input", { type: "checkbox", value: v, checked: marcados.has(v) }), t)));
   }
   const campo = h("input", {
-    id, type: c.tipo || "text", value: valor ?? "", required: c.obrigatorio, list: c.sugestoes ? `${id}-sugestoes` : null,
+    id, type: c.tipo || "text", value: valor ?? "", required: c.obrigatorio, list: c.sugestoes ? `${id}-sugestoes` : null, autocomplete: c.sugestoes ? "off" : null,
     step: c.tipo === "number" ? c.passo || "0.01" : null, min: c.tipo === "number" ? c.minimo ?? 0 : null, max: c.maximo,
   });
   return c.sugestoes ? h("span", { class: "campo__sugestoes" }, campo, h("datalist", { id: `${id}-sugestoes` }, c.sugestoes.map((v) => h("option", { value: v })))) : campo;
@@ -228,8 +228,10 @@ function ler(c, el) {
   return texto === "" ? null : texto;
 }
 
-/** Formulário num diálogo. campos: {nome, rotulo, tipo, opcoes, sugestoes, obrigatorio, ajuda, largo}. */
-export function formulario({ titulo, campos, valores = {}, guardar, apagar }) {
+/** Formulário num diálogo. campos: {nome, rotulo, tipo, opcoes, sugestoes, obrigatorio, ajuda, largo}.
+ *  `aoMudar(nome, f)`: para campos que dependem uns dos outros. Corre ao abrir (nome null) e sempre que um campo muda;
+ *  `f` lê e altera os campos pelo nome: valor, por, sugerir e mostrar. */
+export function formulario({ titulo, campos, valores = {}, guardar, apagar, aoMudar }) {
   const controlos = new Map(campos.map((c) => [c, controlo(c, valores[c.nome])]));
   const erro = h("p", { class: "erro", role: "alert" });
   const submeter = h("button", { type: "submit", class: "btn btn--cheio" }, "Guardar");
@@ -257,5 +259,17 @@ export function formulario({ titulo, campos, valores = {}, guardar, apagar }) {
     h("span", { class: "folga" }),
     botao("Cancelar", () => dlg.close()),
     submeter));
+  if (aoMudar) {
+    const de = (nome) => [...controlos].find(([c]) => c.nome === nome)[1];
+    const entrada = (nome) => (de(nome).matches("input, select, textarea") ? de(nome) : de(nome).querySelector("input"));
+    const f = {
+      valor: (nome) => entrada(nome).value.trim(),
+      por: (nome, valor) => { entrada(nome).value = valor; },
+      sugerir: (nome, lista) => de(nome).querySelector("datalist").replaceChildren(...lista.map((v) => h("option", { value: v }))),
+      mostrar: (nome, sim) => { de(nome).closest(".campo").hidden = !sim; },
+    };
+    for (const [c, el] of controlos) el.addEventListener("change", () => aoMudar(c.nome, f));
+    aoMudar(null, f);
+  }
   const dlg = dialogo(form);
 }

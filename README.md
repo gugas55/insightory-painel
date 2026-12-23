@@ -112,7 +112,7 @@ O segundo precisa do Postgres instalado (Homebrew) e testa as regras de acesso n
 - Carregar num distrito abre os concelhos; num concelho, as freguesias (na tabela) e os pontos, que abrem a ficha.
 - **Taxa de conversão** = clientes ÷ (leads + clientes) da região. Contam como clientes os ativos e os inativos, porque já foram convertidos. Não muda com o filtro *Leads / Clientes*.
 - Quem não tem morada conta em "Sem localização". Junta-se na ficha, em *Morada e características*: com o concelho já aparece no mapa; com coordenadas fica no sítio exato.
-- `js/mapa-dados.js` é gerado a partir da CAOP 2025 (Direção-Geral do Território, CC BY 4.0) com `python3 ferramentas/mapa.py Continente.gpkg AcoresOcidental.gpkg AcoresCentralOriental.gpkg Madeira.gpkg`.
+- `js/mapa-dados.js` é gerado a partir da CAOP 2025 (Direção-Geral do Território, CC BY 4.0) com `python3 ferramentas/mapa.py Continente.gpkg AcoresOcidental.gpkg AcoresCentralOriental.gpkg Madeira.gpkg`. As freguesias do formulário (`js/freguesias.js`) saem dos mesmos ficheiros, com `ferramentas/freguesias.py`.
 
 **Carregar o registo de empreendimentos.** Os dados são do Turismo de Portugal (dados abertos, CC BY 4.0) e trazem contactos: **os ficheiros nunca podem entrar neste repositório, que é público.**
 

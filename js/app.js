@@ -119,7 +119,11 @@ const acoes = {
   lerImagens: (imagens) => store.lerImagens(imagens),
   guardarImagens: (imagens) => store.guardarImagens(imagens),
   removerImagens: (caminhos) => store.removerImagens(caminhos).catch((erro) => console.warn("Imagens por apagar no depósito:", erro)),
-  guardarUnidade: (valores) => alterar(() => store.guardarUnidade(valores)),
+  /** `tipologia`: só quando mudou; fica no cliente, não na unidade. */
+  guardarUnidade: (valores, tipologia) => alterar(async () => {
+    await store.guardarUnidade(valores);
+    if (tipologia !== undefined) await store.atualizar("clientes", valores.cliente_id, { tipologia });
+  }),
   guardar: (tabela, valores, id) => alterar(() => (id ? store.atualizar(tabela, id, valores) : store.inserir(tabela, valores))),
   async novoCliente(valores, contacto) {
     let novo;

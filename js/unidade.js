@@ -1,7 +1,7 @@
 // A morada e as características de uma lead ou cliente: ficha (página do cliente e lista) e formulário.
 import { h, dataPT, formulario } from "./ui.js";
 import { semAcentos } from "./logic.js";
-import { DISTRITOS } from "./regioes.js";
+import { DISTRITOS, acertarMorada, camposEscondidos, opcoesMorada, tipologias } from "./regioes.js";
 
 const simNao = (v) => (v == null ? null : v ? "Sim" : "Não");
 const ligacao = (endereco, texto) => h("a", { href: endereco, target: "_blank", rel: "noopener noreferrer" }, texto);
@@ -25,26 +25,44 @@ export const fichaUnidade = (u, extra = []) => h("div", { class: "unidade" }, [.
   h("section", null, h("h4", null, titulo), h("dl", null, campos.map(([nome, valor]) => h("div", null, h("dt", null, nome), h("dd", null, valor)))))));
 
 const simples = (t) => semAcentos(t).trim();
+const CAMPOS_DA_TIPOLOGIA = ["tipo", "categoria", "exploradora", "proprietaria", "alojamentos", "camas"];
+const distintos = (lista) => [...new Set(lista.filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt"));
 
 export async function formUnidade(c, cliente, unidade) {
-  const { MAPA } = await import("./mapa-dados.js");
+  const [{ MAPA }, { FREGUESIAS }] = await Promise.all([import("./mapa-dados.js"), import("./freguesias.js")]);
+  const tipologiaDe = new Map(c.d.clientes.map((x) => [x.id, x.tipologia]));
   const texto = (nome, rotulo, mais = {}) => ({ nome, rotulo, ...mais });
   const numero = (nome, rotulo) => ({ nome, rotulo, tipo: "number", passo: "1", vazio: null });
   const grau = (nome, rotulo, limite, ajuda) => ({ nome, rotulo, tipo: "number", passo: "any", minimo: -limite, maximo: limite, vazio: null, ajuda });
   formulario({
     titulo: `Morada e características de ${cliente.nome}`,
-    valores: unidade || {},
+    valores: { ...unidade, tipologia: cliente.tipologia || "" },
     campos: [
-      texto("morada", "Morada", { largo: true }), texto("codigo_postal", "Código postal"), texto("localidade", "Localidade"),
+      { nome: "tipologia", rotulo: "Tipologia", tipo: "select", largo: true, opcoes: [["", "Por definir"], ...tipologias(c.d.clientes).map((t) => [t, t])] },
+      texto("morada", "Morada", { largo: true }), texto("codigo_postal", "Código postal"),
       { nome: "distrito", rotulo: "Distrito ou região", tipo: "select", opcoes: [["", "Por definir"], ...DISTRITOS.map((d) => [d, d])] },
-      texto("concelho", "Concelho", { sugestoes: [...new Set(MAPA.distritos.flatMap((d) => d.concelhos.map((x) => x.nome)))].sort((a, b) => a.localeCompare(b, "pt")) }),
-      texto("freguesia", "Freguesia"),
-      texto("tipo", "Tipo", { sugestoes: [...new Set(c.d.unidades.map((u) => u.tipo).filter(Boolean))].sort() }), texto("categoria", "Categoria"),
+      texto("concelho", "Concelho", { sugestoes: [] }), texto("freguesia", "Freguesia", { sugestoes: [] }), texto("localidade", "Localidade", { sugestoes: [] }),
+      texto("tipo", "Tipo", { sugestoes: [] }), texto("categoria", "Categoria", { sugestoes: [] }),
       texto("exploradora", "Entidade exploradora"), texto("proprietaria", "Entidade proprietária"),
       numero("alojamentos", "Unidades de alojamento"), numero("camas", "Camas"),
       grau("latitude", "Latitude", 90, "Opcional: sem coordenadas, o ponto fica no centro do concelho."), grau("longitude", "Longitude", 180),
     ],
-    guardar: (dados) => {
+    aoMudar: (nome, f) => {
+      const lugar = () => ({ distrito: f.valor("distrito"), concelho: f.valor("concelho"), freguesia: f.valor("freguesia") });
+      if (["distrito", "concelho", "freguesia"].includes(nome)) Object.entries(acertarMorada(FREGUESIAS, lugar(), nome)).forEach(([campo, valor]) => f.por(campo, valor));
+      const opcoes = opcoesMorada(FREGUESIAS, c.d.unidades, lugar());
+      f.sugerir("concelho", opcoes.concelhos);
+      f.sugerir("freguesia", opcoes.freguesias);
+      f.sugerir("localidade", opcoes.localidades);
+      // tipos e categorias já usados na mesma tipologia: um hotel não sugere nada a uma associação
+      const [tipologia, tipo] = [f.valor("tipologia"), f.valor("tipo")];
+      const iguais = c.d.unidades.filter((u) => !tipologia || tipologiaDe.get(u.cliente_id) === tipologia);
+      f.sugerir("tipo", distintos(iguais.map((u) => u.tipo)));
+      f.sugerir("categoria", distintos(iguais.filter((u) => !tipo || u.tipo === tipo).map((u) => u.categoria)));
+      const escondidos = camposEscondidos(tipologia);
+      for (const campo of CAMPOS_DA_TIPOLOGIA) f.mostrar(campo, !escondidos.includes(campo));
+    },
+    guardar: ({ tipologia, ...dados }) => {
       const mesma = (campo) => (dados[campo] ?? null) === (unidade?.[campo] ?? null);
       if ((dados.latitude == null) !== (dados.longitude == null)) throw new Error("Preenche a latitude e a longitude, ou deixa as duas vazias.");
       if (dados.concelho) {
@@ -56,7 +74,7 @@ export async function formUnidade(c, cliente, unidade) {
         Object.assign(dados, { concelho: certo.nome, distrito: certo.distrito });
       }
       const moveu = !mesma("latitude") || !mesma("longitude");
-      return c.acoes.guardarUnidade({ ...dados, cliente_id: cliente.id, localizacao_aproximada: moveu ? false : unidade?.localizacao_aproximada ?? false });
+      return c.acoes.guardarUnidade({ ...dados, cliente_id: cliente.id, localizacao_aproximada: moveu ? false : unidade?.localizacao_aproximada ?? false }, tipologia === (cliente.tipologia ?? null) ? undefined : tipologia);
     },
   });
 }

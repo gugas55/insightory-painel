@@ -188,6 +188,7 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .campos { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .campo { display: flex; flex-direction: column; gap: var(--e1); min-width: 0; }
 .campo--largo { grid-column: 1 / -1; }
+.campo[hidden] { display: none; }
 .campo label { font-size: 13px; font-weight: 500; }
 .campo small { color: var(--suave); font-size: 12px; }
 .campo input[type="checkbox"] { align-self: flex-start; margin-top: var(--e2); }

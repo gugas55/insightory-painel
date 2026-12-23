@@ -1,7 +1,7 @@
 // Os ecrãs. Cada um recebe o contexto {d: dados, hoje, acoes, estado: filtros} e devolve elementos.
 import * as L from "./logic.js";
 import { h, euros, eurosCurto, dataPT, MESES, botao, tabela, barra, formulario } from "./ui.js";
-import { UNIDADE_HOTELEIRA } from "./regioes.js";
+import { tipologias } from "./regioes.js";
 import { fichaUnidade, formUnidade } from "./unidade.js";
 
 /** "potencial" é uma lead (página Leads); ativos e inativos são os clientes. Os valores na base de dados ficam os mesmos. */
@@ -40,7 +40,7 @@ export function formCliente(c, cliente, padrao = "ativo") {
       { nome: "estado", rotulo: "Estado", tipo: "select", opcoes: Object.entries(CLIENTE) },
       ...(c.d.emailsAtivos ? [{ nome: "entidade", rotulo: "Tipo", tipo: "select", opcoes: [["", "Por definir"], ["empresa", "Empresa"], ["individual", "Pessoa singular"]],
         ajuda: "Avisa-te antes de enviar emails comerciais a pessoas singulares." }] : []),
-      ...(c.d.unidadesAtivas ? [{ nome: "tipologia", rotulo: "Tipologia", sugestoes: [...new Set([UNIDADE_HOTELEIRA, ...c.d.clientes.map((x) => x.tipologia).filter(Boolean)])] }] : []),
+      ...(c.d.unidadesAtivas ? [{ nome: "tipologia", rotulo: "Tipologia", sugestoes: tipologias(c.d.clientes) }] : []),
       { nome: "nif", rotulo: "NIF" },
       { nome: "website", rotulo: "Website", tipo: "url" },
       { nome: "origem", rotulo: "Como chegou até nós" },
