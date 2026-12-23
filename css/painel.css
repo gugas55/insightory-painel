@@ -10,6 +10,7 @@
   --fundo: #f3f3f5;
   --fundo-suave: #f8f8fa;
   --alerta: #b3261e;
+  --cliente: #d7261e; /* o ponto dos nossos clientes no mapa */
   --certo: #1e6b34;
   --e1: 4px;
   --e2: 8px;
@@ -352,10 +353,10 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .mapa__ilhas rect { fill: transparent; cursor: pointer; stroke: var(--borda); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .mapa:not([data-nivel="portugal"]) .mapa__ilhas { display: none; }
 .mapa__pontos { fill: none; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
-/* lead em cinzento e cliente a preto, maior e com anel: distinguem-se pelo tamanho e pela luminosidade */
+/* lead em cinzento e cliente a vermelho, maior e com anel: distinguem-se também pelo tamanho */
 .mapa__pontos--lead { stroke: #83838d; stroke-width: 2.4; }
 .mapa__pontos--anel { stroke: var(--papel); stroke-width: 7.5; }
-.mapa__pontos--cliente { stroke: var(--tinta); stroke-width: 5; }
+.mapa__pontos--cliente { stroke: var(--cliente); stroke-width: 5; }
 .mapa[data-nivel="distrito"] .mapa__pontos--lead { stroke-width: 4.5; }
 .mapa[data-nivel="distrito"] .mapa__pontos--anel { stroke-width: 11; }
 .mapa[data-nivel="distrito"] .mapa__pontos--cliente { stroke-width: 8; }
@@ -369,7 +370,7 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .mapa__legenda small { color: var(--suave); font-size: 12px; }
 .mapa__legenda .legenda i { border-radius: 50%; vertical-align: middle; }
 .mapa__legenda .ponto-lead { width: 7px; height: 7px; background: #83838d; }
-.mapa__legenda .ponto-cliente { width: 11px; height: 11px; background: var(--tinta); }
+.mapa__legenda .ponto-cliente { width: 11px; height: 11px; background: var(--cliente); }
 .regioes { max-height: 332px; overflow: auto; }
 .regioes--zona { max-height: 216px; } /* com uma região escolhida, a lista tem de ficar à vista */
 .regioes[hidden] { display: none; }

@@ -167,7 +167,8 @@ function pagina(c, ecra) {
     const contagens = desenharRegioes(daZona);
     // com um concelho aberto, a tabela mostra freguesias; o mapa continua a precisar das contagens dos concelhos vizinhos
     const noMapa = e.zona.concelho ? new Map(R.porRegiao(R.naZona(base(), { distrito: e.zona.distrito }), "concelho").map((p) => [p.nome, p])) : contagens;
-    mapa?.atualizar({ zona: e.zona, contagens: noMapa, linhas: R.doTipo(daZona, ver()) });
+    // os nossos clientes ficam sempre no mapa, a vermelho, mesmo quando a lista só tem leads
+    mapa?.atualizar({ zona: e.zona, contagens: noMapa, linhas: ver() === "clientes" ? R.doTipo(daZona, "clientes") : daZona });
     desenharLista(daZona);
   }
 

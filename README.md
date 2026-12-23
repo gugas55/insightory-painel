@@ -108,7 +108,7 @@ O segundo precisa do Postgres instalado (Homebrew) e testa as regras de acesso n
 
 ## Mapa
 
-- É o mesmo mapa em Leads e Clientes. Cada página começa no seu tipo; o filtro *Todos / Leads / Clientes* muda os pontos e a lista. A região e a tipologia escolhidas passam de uma página para a outra.
+- É o mesmo mapa em Leads e Clientes. Cada página começa no seu tipo; o filtro *Todos / Leads / Clientes* muda a lista. No mapa, os clientes são pontos vermelhos e estão sempre à vista; com *Clientes*, as leads (a cinzento) saem. A região e a tipologia escolhidas passam de uma página para a outra.
 - Carregar num distrito abre os concelhos; num concelho, as freguesias (na tabela) e os pontos, que abrem a ficha.
 - **Taxa de conversão** = clientes ÷ (leads + clientes) da região. Contam como clientes os ativos e os inativos, porque já foram convertidos. Não muda com o filtro *Leads / Clientes*.
 - Quem não tem morada conta em "Sem localização". Junta-se na ficha, em *Morada e características*: com o concelho já aparece no mapa; com coordenadas fica no sítio exato.
