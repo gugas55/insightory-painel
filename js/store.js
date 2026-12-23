@@ -28,10 +28,15 @@ const semDados = ({ nome, caminho, tamanho, largura }) => ({ nome, caminho, tama
 /** Nome do ficheiro sem acentos nem símbolos, para servir de caminho no depósito. */
 const nomeSeguro = (nome) => nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(-80) || "fatura";
 
-function mensagem(erro) {
+export function mensagem(erro) {
   const texto = erro?.message || "";
   if (/invalid login credentials/i.test(texto)) return "Email ou palavra-passe errados.";
   if (/failed to fetch|network/i.test(texto)) return "Sem ligação ao servidor. Verifique a internet e tente outra vez.";
+  // a API responde assim enquanto a base de dados arranca ou está sobrecarregada: as tabelas existem, é só esperar
+  if (/could not query the database for the schema cache/i.test(texto) || ["PGRST000", "PGRST001", "PGRST002", "PGRST003"].includes(erro?.code)) {
+    return "A base de dados não está a responder neste momento. Espera um minuto e tenta outra vez.";
+  }
+  if (/permission denied/i.test(texto)) return `A base de dados recusou o acesso. Detalhe: ${texto}`;
   if (/painel_custos/i.test(texto) && /schema cache|does not exist/i.test(texto)) return SEM_CUSTOS;
   if (/painel_unidades|tipologia/i.test(texto) && /schema cache|does not exist/i.test(texto)) return SEM_UNIDADES;
   if (/painel-imagens|'imagens' column|column [^ ]*imagens/i.test(texto)) return SEM_IMAGENS;
@@ -39,7 +44,7 @@ function mensagem(erro) {
   if (/fatura_|bucket not found|painel-faturas/i.test(texto)) return "As faturas ainda não estão ativas na base de dados (correr sql/faturas.sql).";
   if (/exceeded the maximum allowed size|payload too large/i.test(texto)) return "A fatura passa dos 10 MB.";
   if (/mime type/i.test(texto)) return "A fatura tem de ser PDF, PNG ou JPG.";
-  if (/painel_|schema cache|does not exist/i.test(texto)) return "A base de dados do painel ainda não está criada (correr sql/painel.sql).";
+  if (/could not find|does not exist/i.test(texto)) return `Falta uma parte da base de dados do painel (ver a pasta sql). Detalhe: ${texto}`;
   return texto || "Não foi possível concluir a operação.";
 }
 
