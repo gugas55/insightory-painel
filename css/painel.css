@@ -21,6 +21,9 @@
   --e7: 48px;
   --recuo: 20px; /* margem interior dos painéis */
   --raio: 8px;
+  --controlo: 40px; /* altura única de botões, campos e listas */
+  --botao: 176px; /* largura única dos botões das páginas */
+  --botao-curto: 104px; /* nas tabelas, janelas e filtros, onde a outra não cabe */
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { font: 400 15px/1.5 "General Sans", system-ui, sans-serif; color: var(--tinta); background: var(--fundo); font-variant-numeric: tabular-nums; }
@@ -35,18 +38,19 @@ h4 { font-size: 13px; letter-spacing: 0; }
 input, select, textarea { caret-color: var(--tinta); }
 
 /* controlos */
-input, select, textarea { font: inherit; color: inherit; background: var(--papel); border: 1px solid #c9c9d0; border-radius: 6px; padding: 8px 10px; min-height: 40px; max-width: 100%; }
+input, select, textarea { font: inherit; color: inherit; background: var(--papel); border: 1px solid #c9c9d0; border-radius: 6px; padding: 7px 10px; min-height: var(--controlo); max-width: 100%; }
 /* seta própria: a nativa fica apertada pelo padding e aparece cortada */
 select { appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: 36px;
   background: var(--papel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none' stroke='%230b0c0f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.75 6 6.25l4.5-4.5'/%3E%3C/svg%3E") no-repeat right 14px center / 12px 8px; }
 select:disabled { cursor: default; }
 input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color: var(--tinta); }
-.btn { font: 500 14px/1.2 "General Sans", system-ui, sans-serif; color: inherit; background: var(--papel); border: 1px solid var(--tinta); border-radius: 6px; padding: 9px 14px; min-height: 40px; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+.btn { font: 500 14px/1.2 "General Sans", system-ui, sans-serif; color: inherit; background: var(--papel); border: 1px solid var(--tinta); border-radius: 6px; padding: 9px 14px; min-height: var(--controlo); min-width: var(--botao); white-space: nowrap; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+.tabela .btn:not(.btn--texto), .dlg .btn:not(.btn--texto), .segmentos button { min-width: var(--botao-curto); }
 .btn--cheio { background: var(--tinta); color: var(--papel); }
 .btn--cheio:hover { background: #26272c; }
-.btn--linha { border-color: #c9c9d0; min-height: 34px; padding: 6px 11px; }
+.btn--linha { border-color: #c9c9d0; }
 .btn--linha:hover { border-color: var(--tinta); }
-.btn--texto { border: 0; background: none; padding: 4px 0; min-height: 28px; text-decoration: underline; text-underline-offset: 3px; }
+.btn--texto { border: 0; background: none; padding: 4px 0; min-height: 28px; min-width: 0; white-space: normal; text-decoration: underline; text-underline-offset: 3px; }
 .btn--item { text-decoration: none; text-align: left; font-weight: 600; }
 .btn--item:hover { text-decoration: underline; }
 .btn--perigo { color: var(--alerta); }
@@ -70,8 +74,8 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .conteudo > * + * { margin-top: var(--e5); }
 .topo { display: flex; align-items: center; justify-content: space-between; gap: var(--e4); flex-wrap: wrap; }
 .topo__acoes { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e3); }
-.topo__acoes .btn { min-height: 44px; padding-inline: var(--e4); }
-@media (max-width: 560px) { .topo__acoes { width: 100%; } .topo__acoes .btn { flex: 1 1 0; } }
+.mes .btn { min-width: var(--controlo); padding-inline: 0; }
+@media (max-width: 560px) { .topo__acoes { width: 100%; } .topo__acoes > .btn { flex: 1 1 0; min-width: 0; } }
 .voltar { color: var(--suave); }
 .voltar + .topo { margin-top: var(--e2); }
 .total, .nota, .vazio { color: var(--suave); }
@@ -151,7 +155,7 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 /* só nos ecrãs largos o valor fica numa linha; abaixo pode passar para duas e não corta a última coluna */
 @media (min-width: 1200px) { .tabela .num { white-space: nowrap; } }
 .tabela small { color: var(--suave); }
-.tabela input[type="number"] { width: 150px; min-height: 34px; padding: 4px 10px; font-weight: 400; }
+.tabela input[type="number"] { width: 150px; padding: 4px 10px; font-weight: 400; }
 .tabela tr:has(input) td { padding-top: var(--e2); padding-bottom: var(--e2); }
 .linha--total td { background: var(--fundo-suave); font-weight: 600; }
 .forte { font-weight: 600; text-decoration: none; }
@@ -301,7 +305,7 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .ferramentas { margin-bottom: var(--e2); }
 .campos-inserir { margin-top: var(--e2); }
 .campos-inserir__titulo { font-size: 13px; color: var(--suave); margin-right: var(--e1); }
-.ferramenta { font: 500 13px/1 "General Sans", system-ui, sans-serif; color: var(--tinta); background: var(--papel); border: 1px solid #c9c9d0; border-radius: 6px; min-height: 30px; min-width: 30px; padding: 5px 9px; cursor: pointer; }
+.ferramenta { font: 500 14px/1 "General Sans", system-ui, sans-serif; color: var(--tinta); background: var(--papel); border: 1px solid #c9c9d0; border-radius: 6px; min-height: var(--controlo); min-width: var(--controlo); padding: 5px 12px; cursor: pointer; }
 .ferramenta:hover { border-color: var(--tinta); }
 .ferramenta strong, .ferramenta em, .ferramenta u { font-size: 14px; }
 .ferramenta--campo { font-weight: 400; background: #f6f6f8; border-color: transparent; }
@@ -319,8 +323,8 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .filtros { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e3); }
 .conteudo > .topo + .filtros { margin-top: var(--e4); }
 .conteudo > .filtros + .carteira { margin-top: var(--e4); }
-.segmentos { display: inline-flex; border: 1px solid #c9c9d0; border-radius: 6px; background: var(--papel); overflow: hidden; }
-.segmentos button { font: 500 14px/1.2 "General Sans", system-ui, sans-serif; color: var(--suave); background: none; border: 0; padding: 0 var(--e4); min-height: 38px; cursor: pointer; }
+.segmentos { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid #c9c9d0; border-radius: 6px; background: var(--papel); overflow: hidden; }
+.segmentos button { font: 500 14px/1.2 "General Sans", system-ui, sans-serif; color: var(--suave); background: none; border: 0; padding: 0 14px; min-height: calc(var(--controlo) - 2px); cursor: pointer; }
 .segmentos button + button { border-left: 1px solid var(--linha); }
 .segmentos button:hover { color: var(--tinta); }
 .segmentos button[aria-pressed="true"] { background: var(--tinta); color: var(--papel); }
@@ -382,7 +386,6 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .celula small { font-size: 13px; }
 .celula__acoes { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--e2); }
 .tabela .celula .atraso { color: var(--alerta); }
-.celula__acoes .btn { font-size: 13px; white-space: nowrap; }
 .tabela--carteira td { vertical-align: top; }
 .tabela tr.detalhe > td, .tabela tr.detalhe:hover { background: var(--fundo-suave); }
 .unidade { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--e5); padding: var(--e4) var(--recuo); }
@@ -391,7 +394,7 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 .unidade dl { display: grid; gap: var(--e2); }
 .unidade dt { font-size: 12px; color: var(--suave); }
 .unidade dd { font-size: 14px; overflow-wrap: anywhere; }
-.campo__sugestoes, .escolha { display: grid; gap: var(--e2); }
+.campo__sugestoes, .escolha { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e2); }
 @media (max-width: 1240px) {
   .carteira { grid-template-columns: minmax(0, 1fr); }
   .carteira__mapa { position: static; }
@@ -402,7 +405,6 @@ input[type="checkbox"] { min-height: 0; width: 17px; height: 17px; accent-color:
 /* entrada: só os campos, ao meio, num painel */
 .entrada { display: grid; place-items: center; min-height: 100dvh; padding: 20px; }
 .entrada__form { display: flex; flex-direction: column; gap: 10px; width: min(360px, 100%); padding: var(--e5); background: var(--papel); border: 1px solid var(--borda); border-radius: var(--raio); }
-.entrada__form input, .entrada__form .btn { min-height: 46px; }
 .entrada__logo { display: block; width: 220px; max-width: 100%; height: auto; margin: var(--e2) auto var(--e5); }
 .entrada__form .erro { text-align: center; }
 
